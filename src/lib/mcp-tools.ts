@@ -177,8 +177,8 @@ export function buildTools(ctx: McpContext): Tool[] {
     {
       name: "fill_fields",
       title: "Compila i campi",
-      description: "Fill AcroForm fields of the open PDF by name. Text fields take strings, checkboxes true/false, radio groups and dropdowns one of their option values.",
-      inputSchema: schema({ values: { type: "object", additionalProperties: { type: ["string", "boolean"] } } }, ["values"]),
+      description: "Fill AcroForm fields of the open PDF by name. Text fields take strings, checkboxes true/false, radio groups and dropdowns one of their option values (editable dropdowns also free text), multi-select lists an array of option values.",
+      inputSchema: schema({ values: { type: "object", additionalProperties: { type: ["string", "boolean", "array"], items: { type: "string" } } } }, ["values"]),
       run: async (a) => {
         const d = need();
         const values = a.values as Record<string, FieldValue>;

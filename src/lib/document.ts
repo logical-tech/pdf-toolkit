@@ -82,7 +82,8 @@ export type Work = {
   ocr: Record<string, OcrWords>;
 };
 
-export type FieldValue = string | boolean;
+// A multi-select list holds several export values.
+export type FieldValue = string | boolean | string[];
 export type Field = {
   name: string;
   page: number; // index in the base source
@@ -93,6 +94,8 @@ export type Field = {
   exportValue: string;
   options: { value: string; label: string }[];
   maxLength?: number;
+  editable?: boolean; // combo box that also takes free text
+  multiSelect?: boolean; // list box with several selections
   initial: FieldValue;
 };
 
@@ -172,6 +175,8 @@ export async function loadSource(name: string, bytes: Uint8Array, askPassword: (
   }
 }
 
+const EDIT_FLAG = 1 << 18; // PDF field flag "Edit": the combo box accepts typed text
+
 export async function readFields(source: Source): Promise<Field[]> {
   const fields: Field[] = [];
   for (const [page, p] of source.pages.entries()) {
@@ -185,7 +190,10 @@ export async function readFields(source: Source): Promise<Field[]> {
       else if (a.fieldType === "Ch") {
         const opts: { exportValue: string; displayValue: string }[] = a.options ?? [];
         const options = opts.map((o) => ({ value: o.exportValue, label: o.displayValue }));
-        fields.push({ ...base, type: "choice", options, initial: [a.fieldValue].flat()[0] ?? "" });
+        const selected: string[] = [a.fieldValue].flat().filter((v) => typeof v === "string" && v);
+        const editable = !!a.combo && !!(a.fieldFlags & EDIT_FLAG);
+        if (a.multiSelect) fields.push({ ...base, type: "choice", options, multiSelect: true, initial: selected });
+        else fields.push({ ...base, type: "choice", options, editable, initial: selected[0] ?? "" });
       }
     }
   }

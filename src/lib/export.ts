@@ -769,7 +769,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
     else if (f instanceof PDFRadioGroup) value ? f.select(String(value)) : f.clear();
     else if (f instanceof PDFDropdown || f instanceof PDFOptionList) {
       // Write the export value directly: select() takes display labels and turns unknown values into free text.
-      f.acroField.setValues(value ? [PDFHexString.fromText(String(value))] : []);
+      f.acroField.setValues([value].flat().filter((v) => v !== "" && v !== false).map((v) => PDFHexString.fromText(String(v))));
       form.markFieldAsDirty(f.ref);
     }
   }

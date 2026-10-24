@@ -381,6 +381,8 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
   const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
   const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
+  // pdf.js already paints read-only text fields from their appearance; an overlay would print the value twice.
+  if (f.type === "text" && f.readOnly) return null;
 
   if (f.type === "checkbox" || f.type === "radio")
     return (
@@ -393,6 +395,35 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
         checked={f.type === "checkbox" ? !!value : value === f.exportValue}
         onChange={(e) => onChange(f.type === "checkbox" ? e.target.checked : f.exportValue)}
       />
+    );
+  if (f.type === "choice" && f.multiSelect)
+    return (
+      <select
+        multiple
+        disabled={f.readOnly}
+        className={cn(cls, "overflow-y-auto leading-tight")}
+        style={{ ...style, fontSize: Math.min(fontSize, (style.height / Math.max(1, f.options.length)) * 0.75) }}
+        value={[value].flat().map(String)}
+        onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
+      >
+        {f.options.map((o) => (
+          <option key={o.value} value={o.value} className="checked:bg-ink/25">
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  // An editable combo box is a text field with the options as suggestions.
+  if (f.type === "choice" && f.editable)
+    return (
+      <>
+        <input list={`opts-${f.name}`} disabled={f.readOnly} className={cn(cls, "px-0.5")} style={{ ...style, fontSize, fontFamily: TEXT_FONT }} value={String(value)} onChange={(e) => onChange(e.target.value)} />
+        <datalist id={`opts-${f.name}`}>
+          {f.options.map((o) => (
+            <option key={o.value} value={o.value} label={o.label === o.value ? undefined : o.label} />
+          ))}
+        </datalist>
+      </>
     );
   if (f.type === "choice")
     return (
