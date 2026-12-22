@@ -73,6 +73,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - uses: tauri-apps/tauri-action@v0
+        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -91,3 +92,60 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      # tauri-action uploads the dmg signed but not notarized (tauri-apps/tauri#7533) and Gatekeeper rejects it.
+      # It leaves the release first, even when the job fails or is cancelled, so it can only come back notarized.
+      - name: Remove the unnotarized dmg from the release
+        id: dmg
+        if: ${{ always() && matrix.platform == 'macos-latest' && steps.tauri.outputs.releaseId != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          dmg=$(jq -r '.[] | select(endswith(".dmg"))' <<< "$ARTIFACTS")
+          # GitHub turns the spaces of an asset name into dots.
+          NAME=$(basename "$dmg" | tr ' ' .)
+          export NAME
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[] | select(.name == env.NAME) | .id')
+          [[ -n $id ]] || { echo "::error::$NAME not found in release $RELEASE_ID"; exit 1; }
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+          echo "path=$dmg" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize the dmg and upload it
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          DMG: ${{ steps.dmg.outputs.path }}
+          NAME: ${{ steps.dmg.outputs.name }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: R57B3HP9UQ
+        run: |
+          credentials=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          # Judge by the reported status: notarytool can exit 0 on a rejected submission.
+          result=$(xcrun notarytool submit "$DMG" "${credentials[@]}" --wait --timeout 30m --output-format json) || true
+          echo "$result"
+          if [[ $(jq -r .status <<< "$result") != Accepted ]]; then
+            id=$(jq -r '.id // empty' <<< "$result")
+            [[ -z $id ]] || xcrun notarytool log "$id" "${credentials[@]}" || true
+            echo "::error::Apple did not accept $NAME"
+            exit 1
+          fi
+
+          # The ticket can take a moment to become available after the submission is accepted.
+          for _ in 1 2 3; do xcrun stapler staple "$DMG" && break; sleep 20; done
+          xcrun stapler validate "$DMG"
+          # Require the source too: with Gatekeeper disabled spctl accepts anything.
+          verdict=$(spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1) || { echo "$verdict"; exit 1; }
+          echo "$verdict"
+          grep -qx 'source=Notarized Developer ID' <<< "$verdict"
+
+          asset=$(gh api --method POST -H 'Content-Type: application/x-apple-diskimage' --input "$DMG" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$NAME")
+          [[ $(jq -r .name <<< "$asset") == "$NAME" ]]
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$(jq -r .id <<< "$asset")" | cmp - "$DMG"

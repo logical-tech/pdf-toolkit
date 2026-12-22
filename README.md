@@ -21,7 +21,12 @@ App desktop per macOS (Windows e Linux funzionano), costruita con Tauri 2, React
 
 Scarica il file per il tuo sistema dall'[ultima release](https://github.com/logical-tech/pdf-toolkit/releases/latest).
 
-Su macOS l'app non è ancora firmata da Apple: al primo avvio fai clic destro sull'app → **Apri** → **Apri**. Dopo, gli aggiornamenti arrivano da soli.
+Su macOS scegli il `.dmg` adatto al processore, che trovi nel menu Apple → **Informazioni su questo Mac**:
+
+- **Apple Silicon** (chip M1 o successivo): il file che termina con `_aarch64.dmg`.
+- **Intel**: il file che termina con `_x64.dmg`.
+
+Dopo la prima installazione, gli aggiornamenti arrivano da soli.
 
 ## Sviluppo
 
