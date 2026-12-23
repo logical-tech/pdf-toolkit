@@ -43,8 +43,8 @@ unpack() { # <package> <empty folder>
     *.app.tar.gz) tar xzf "$1" -C "$2" ;;
     *.AppImage) chmod +x "$1" && (cd "$2" && "$1" --appimage-extract >/dev/null) ;;
     *.deb) dpkg-deb -x "$1" "$2" ;;
-    # Not a pipe: cpio stops reading early and pipefail would report rpm2cpio's SIGPIPE.
-    *.rpm) rpm2cpio "$1" >"$2.cpio" && (cd "$2" && cpio -idm --quiet <"$2.cpio") ;;
+    # Ubuntu 22.04's rpm2cpio exits with 1 even after a complete extraction; cpio still fails on a truncated archive.
+    *.rpm) { rpm2cpio "$1" || true; } >"$2.cpio" && (cd "$2" && cpio -idm --quiet <"$2.cpio") ;;
     *.exe) 7z x -y "-o$2" "$1" >/dev/null ;;
     # An administrative install only unpacks the files.
     *.msi) MSYS_NO_PATHCONV=1 timeout 180 msiexec /a "$(cygpath -w "$1")" /qn "TARGETDIR=$(cygpath -w "$2")" ;;
