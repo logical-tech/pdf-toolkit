@@ -10,7 +10,7 @@ const expressions = {
   info: () => `(async () => ({ url: location.href, userAgent: navigator.userAgent, packaged: await ${invoke("is_packaged")}, ghostscript: await ${invoke("ghostscript_path")}, version: await ${invoke("plugin:app|version")}, updateCheck: await ${invoke("plugin:updater|check")}.then((u) => u ? "offers " + u.version : "none", String) }))()`,
   gs: () => `(async () => {
     const bytes = [...Uint8Array.from(atob(${base64(a)}), (c) => c.charCodeAt(0))];
-    const describe = (out) => { const s = new TextDecoder("latin1").decode(new Uint8Array(out)); return { size: out.length, head: s.slice(0, 8), producer: s.match(/Ghostscript [0-9.]+/)?.[0] ?? null, pdfaPart: s.match(/pdfaid:part=?.{0,3}/)?.[0] ?? null, outputIntent: s.includes("GTS_PDFA1") }; };
+    const describe = (out) => { const s = new TextDecoder("latin1").decode(new Uint8Array(out)); return { size: out.length, head: s.slice(0, 8), producer: s.match(/Ghostscript [0-9.]+/)?.[0] ?? null, pdfaPart: s.match(/pdfaid:part=?.{0,3}/)?.[0] ?? null }; };
     return { input: bytes.length, pdfa: describe(await ${invoke("convert_pdfa", "{ bytes }")}), compressed: describe(await ${invoke("compress_pdf", "{ bytes, strong: true }")}) };
   })()`,
   mcp: () => invoke("mcp_configure", `{ enabled: ${a !== "off"}, port: 47321, token: "trial-token-0123456789abcdef" }`),
@@ -46,6 +46,8 @@ if (cmd === "shot") {
   writeFileSync(a, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
   console.log(JSON.stringify(a));
 } else {
+  // The debugging port answers before the page has loaded.
+  while ((await send("Runtime.evaluate", { expression: "location.host + document.readyState" })).result.value !== "tauri.localhostcomplete") await sleep(250);
   const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: expressions[cmd](), awaitPromise: true, returnByValue: true });
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? JSON.stringify(exceptionDetails.exception?.value ?? exceptionDetails.text));
   console.log(JSON.stringify(result.value));

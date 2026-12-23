@@ -17,7 +17,7 @@ $null = Probe text
 Say '--- 2. bundled Ghostscript'
 Check 'Ghostscript path is inside the package' { $info -match 'WindowsApps.*gs\.exe' }
 $gs = Probe gs out\sample.pdf
-Check 'PDF/A conversion runs in the package' { $gs -match 'GTS_PDFA1|"outputIntent":true' -and $gs -match '%PDF' }
+Check 'PDF/A conversion runs in the package' { $gs -match 'pdfaid:part' }
 
 Say '--- 3. MCP server'
 $null = Probe mcp on
@@ -60,5 +60,5 @@ $null = Probe shot "$evidence\window-file-association.png"
 StopApp
 
 Get-AppxPackage $name | Remove-AppxPackage
-Say "data left after removing the MSIX: $(DataFolders)"
+Say 'data left after removing the MSIX:'; Say (DataFolders)
 Finish

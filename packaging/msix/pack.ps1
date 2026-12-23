@@ -1,3 +1,4 @@
+param([switch]$WithoutGhostscript)
 # Lays out stage/ + icons + manifest and packs it. The unsigned package is what a Store submission would look like;
 # a copy is signed with a certificate created here, only so this machine accepts it.
 $ErrorActionPreference = 'Stop'
@@ -8,6 +9,7 @@ $bin = "$($sdk.FullName)\x64"
 
 New-Item -ItemType Directory -Force out\layout\icons, out\unsigned, out\signed, out\evidence | Out-Null
 Copy-Item stage\* out\layout
+if ($WithoutGhostscript) { Remove-Item out\layout\gs.exe, out\layout\gsdll64.dll, out\layout\GHOSTSCRIPT-COPYING.txt }
 Copy-Item src-tauri\icons\StoreLogo.png, src-tauri\icons\Square150x150Logo.png, src-tauri\icons\Square44x44Logo.png out\layout\icons
 Copy-Item packaging\msix\AppxManifest.xml out\layout
 

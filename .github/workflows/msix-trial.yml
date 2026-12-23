@@ -68,7 +68,7 @@ jobs:
       matrix:
         # Server 2025, and a real Windows 11 client (Arm, running the x64 package in emulation).
         os: [windows-latest, windows-11-arm]
-        part: [app, coexistence, wack]
+        part: [app, coexistence, msix-first, no-ghostscript, wack]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -85,7 +85,7 @@ jobs:
           node-version: 24
       - name: Package
         shell: powershell
-        run: packaging/msix/pack.ps1
+        run: packaging/msix/pack.ps1 -WithoutGhostscript:$${{ matrix.part == 'no-ghostscript' }}
       - name: Trial
         shell: powershell
         run: packaging/msix/${{ matrix.part }}.ps1
@@ -96,8 +96,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: msix-trial-${{ matrix.os }}-${{ matrix.part }}
-          path: |
-            out/unsigned/*.msix
-            out/evidence/
+          name: evidence-${{ matrix.os }}-${{ matrix.part }}
+          path: out/evidence/
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-latest' && matrix.part == 'app'
+        with:
+          name: msix-unsigned
+          path: out/unsigned/
           retention-days: 5

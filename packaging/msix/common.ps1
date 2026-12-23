@@ -4,7 +4,7 @@ $name = 'LogicalTech.PDFToolkit.Trial'
 $evidence = "$PWD\out\evidence"
 $log = "$evidence\$part.txt"
 $failed = @()
-function Say($text) { ($text | Out-String).TrimEnd() | Tee-Object -Append $log }
+function Say($text) { $line = ($text | Out-String).TrimEnd(); Write-Host $line; Add-Content $log $line -Encoding UTF8 }
 function Check($label, [scriptblock]$test) {
   try { $ok = & $test } catch { $ok = $false; Say "  error: $_" }
   if ($ok) { Say "PASS  $label" } else { Say "FAIL  $label"; $script:failed += $label }
@@ -41,8 +41,19 @@ function StopApp {
   if (-not (WaitFor { -not (Get-Process pdf-toolkit -ErrorAction SilentlyContinue) } 10)) { Say 'the app did not close by itself, killed'; Get-Process pdf-toolkit | Stop-Process -Force }
   if (-not (WaitFor { -not (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -match 'logicaltech') } 10)) { Say 'WebView2 processes still alive after the app closed' }
 }
-function DataFolders { Get-ChildItem $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Packages\$name*\LocalCache\Local", "$env:APPDATA" -Directory -Filter 'it.logicaltech.pdftoolkit' -ErrorAction SilentlyContinue | ForEach-Object { $s = Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue; "$($_.FullName)  files=$($s.Count) bytes=$(($s | Measure-Object Length -Sum).Sum)" } }
+function DataFolders {
+  Get-ChildItem $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Packages" -Recurse -Depth 6 -Force -Directory -Filter it.logicaltech.pdftoolkit -ErrorAction SilentlyContinue | ForEach-Object {
+    $files = Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue
+    "$($_.FullName)  files=$($files.Count) bytes=$(($files | Measure-Object Length -Sum).Sum)"
+  } | Select-Object -Unique
+}
 function InstallMsix { Add-AppxPackage out\signed\pdf-toolkit-trial.msix -ErrorAction Stop }
+function InstallExe {
+  Invoke-WebRequest https://github.com/logical-tech/pdf-toolkit/releases/download/v0.4.1/PDF.Toolkit_0.4.1_x64-setup.exe -OutFile out\setup.exe -UseBasicParsing
+  Start-Process out\setup.exe /S -Wait
+  $script:exe = "$env:LOCALAPPDATA\PDF Toolkit\pdf-toolkit.exe"
+  Say "EXE installed: $(Test-Path $exe)"
+}
 function StartMsix { Start-Process "shell:AppsFolder\$((Get-AppxPackage $name).PackageFamilyName)!App" }
 
 Say (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture | Format-List)
