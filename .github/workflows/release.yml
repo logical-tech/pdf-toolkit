@@ -40,7 +40,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      # Ghostscript ships inside the app for PDF/A export; it only changes with its pinned version.
+      # Ghostscript ships inside the app for PDF/A export and compression; it only changes with its pinned version.
       - name: Cache Ghostscript
         id: gs-cache
         uses: actions/cache@v4
@@ -49,9 +49,11 @@ jobs:
           key: ghostscript-10.08.0-${{ matrix.target }}-${{ hashFiles('scripts/build-ghostscript.sh', 'scripts/fetch-ghostscript-windows.sh') }}
       - name: Ghostscript (build from source)
         if: steps.gs-cache.outputs.cache-hit != 'true' && matrix.platform != 'windows-latest'
+        timeout-minutes: 20
         run: scripts/build-ghostscript.sh ${{ matrix.target }}
       - name: Ghostscript (official Windows build)
         if: steps.gs-cache.outputs.cache-hit != 'true' && matrix.platform == 'windows-latest'
+        timeout-minutes: 10
         shell: bash
         run: scripts/fetch-ghostscript-windows.sh
 
@@ -88,7 +90,12 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: PDF Toolkit v__VERSION__
-          releaseBody: Scarica il file per il tuo sistema qui sotto. Le app già installate si aggiornano da sole.
+          releaseBody: |
+            Scarica il file per il tuo sistema qui sotto. Le app già installate si aggiornano da sole.
+
+            Tutti i download includono Ghostscript 10.08.0 di Artifex, un programma separato con licenza AGPL-3.0. Codice sorgente: [macOS e Linux](https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/ghostscript-10.08.0.tar.xz), [Windows](https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/ghostpdl-10.08.0.tar.xz), [i nostri script di build](https://github.com/logical-tech/pdf-toolkit/tree/v__VERSION__/scripts).
+
+            PDF Toolkit è source-available con licenza [PolyForm Shield 1.0.0](https://github.com/logical-tech/pdf-toolkit/blob/v__VERSION__/LICENSE). [Licenze dei componenti](https://github.com/logical-tech/pdf-toolkit/blob/v__VERSION__/THIRD_PARTY_NOTICES.md).
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -113,6 +120,15 @@ jobs:
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
           echo "path=$dmg" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      # Before the dmg goes back into the draft. On Windows and Linux the files are already there: a red job means the draft is not good.
+      - name: Check the license files inside the packages
+        timeout-minutes: 10
+        shell: bash
+        run: scripts/check-bundle-licenses.sh src-tauri/target/${{ matrix.platform == 'macos-latest' && format('{0}/', matrix.target) || '' }}release/bundle
+      - name: Check that the third-party lists are up to date
+        if: matrix.platform == 'ubuntu-22.04'
+        run: node scripts/third-party-licenses.mjs && git diff --exit-code licenses
 
       - name: Notarize the dmg and upload it
         if: matrix.platform == 'macos-latest'

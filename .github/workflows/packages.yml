@@ -1,0 +1,145 @@
+# Builds every package on a pull request, without secrets or updater artifacts, and checks what is inside.
+name: Packages
+
+on:
+  pull_request:
+    paths: ["src-tauri/**", "scripts/**", "licenses/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "pnpm-lock.yaml", ".github/workflows/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+            bundle: src-tauri/target/aarch64-apple-darwin/release/bundle
+            previous: _aarch64.dmg _aarch64.app.tar.gz
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
+            bundle: src-tauri/target/x86_64-apple-darwin/release/bundle
+            previous: _x64.dmg _x64.app.tar.gz
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            previous: _x64-setup.exe _x64_en-US.msi
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            previous: _amd64.AppImage _amd64.deb -1.x86_64.rpm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        timeout-minutes: 10
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Restore Ghostscript
+        id: gs-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: src-tauri/binaries
+          key: ghostscript-10.08.0-${{ matrix.target }}-${{ hashFiles('scripts/build-ghostscript.sh', 'scripts/fetch-ghostscript-windows.sh') }}
+      - name: Ghostscript
+        if: steps.gs-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        run: ${{ matrix.platform == 'windows-latest' && 'scripts/fetch-ghostscript-windows.sh' || format('scripts/build-ghostscript.sh {0}', matrix.target) }}
+      # Saved right away, so a later failure does not throw the build away.
+      - name: Save Ghostscript
+        if: steps.gs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src-tauri/binaries
+          key: ${{ steps.gs-cache.outputs.cache-primary-key }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && matrix.target || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+
+      - run: pnpm install --frozen-lockfile
+      - name: Build the packages
+        timeout-minutes: 25
+        env:
+          # Ad-hoc signature: enough to see that the added files are sealed, not to notarize.
+          APPLE_SIGNING_IDENTITY: "-"
+        run: pnpm tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Pack the app like the updater archive
+        if: matrix.platform == 'macos-latest'
+        run: tar czf "${{ matrix.bundle }}/macos/PDF Toolkit.app.tar.gz" -C "${{ matrix.bundle }}/macos" "PDF Toolkit.app"
+
+      - name: Check the license files inside the packages
+        timeout-minutes: 10
+        run: scripts/check-bundle-licenses.sh ${{ matrix.bundle }}
+      - name: The check rejects 0.4.1, released without license files
+        timeout-minutes: 10
+        run: |
+          mkdir previous
+          for suffix in ${{ matrix.previous }}; do
+            case $suffix in *.app.tar.gz) name=PDF.Toolkit$suffix ;; *.rpm) name=PDF.Toolkit-0.4.1$suffix ;; *) name=PDF.Toolkit_0.4.1$suffix ;; esac
+            curl -fsSL --retry 3 -o "previous/$name" "https://github.com/logical-tech/pdf-toolkit/releases/download/v0.4.1/$name"
+          done
+          if scripts/check-bundle-licenses.sh previous > previous.log; then cat previous.log; exit 1; fi
+          cat previous.log
+          for package in previous/*; do grep -q "${package#previous/}: licenses/AGPL-3.0.txt is missing" previous.log; done
+      - name: Check that the third-party lists are up to date
+        if: matrix.platform == 'ubuntu-22.04'
+        run: node scripts/third-party-licenses.mjs && git diff --exit-code licenses
+
+      - name: The signature seals the added files
+        if: matrix.platform == 'macos-latest'
+        run: |
+          app="${{ matrix.bundle }}/macos/PDF Toolkit.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          grep -A1 'licenses/' "$app/Contents/_CodeSignature/CodeResources" | grep '<key>'
+      - name: Ghostscript runs with the DLLs of the package
+        if: matrix.platform == 'windows-latest'
+        timeout-minutes: 10
+        shell: pwsh
+        run: scripts/test-ghostscript-windows.ps1 ${{ matrix.bundle }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          retention-days: 3
+          path: |
+            ${{ matrix.bundle }}/dmg/*.dmg
+            ${{ matrix.bundle }}/macos/*.app.tar.gz
+            ${{ matrix.bundle }}/nsis/*.exe
+            ${{ matrix.bundle }}/msi/*.msi
+            ${{ matrix.bundle }}/appimage/*.AppImage
+            ${{ matrix.bundle }}/deb/*.deb
+            ${{ matrix.bundle }}/rpm/*.rpm
