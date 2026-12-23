@@ -12,7 +12,8 @@
           "/usr/share/doc/libkeyutils1/copyright": "/usr/share/doc/libkeyutils1/copyright",
           "/usr/share/doc/liblzma5/copyright": "/usr/share/doc/liblzma5/copyright",
           "/usr/share/doc/libpcre3/copyright": "/usr/share/doc/libpcre3/copyright",
-          "/usr/share/doc/libselinux1/copyright": "/usr/share/doc/libselinux1/copyright"
+          "/usr/share/doc/libselinux1/copyright": "/usr/share/doc/libselinux1/copyright",
+          "/usr/share/doc/librsvg2-common/copyright": "/usr/share/doc/librsvg2-common/copyright"
         }
       }
     }

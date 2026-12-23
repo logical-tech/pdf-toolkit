@@ -43,7 +43,8 @@ unpack() { # <package> <empty folder>
     *.app.tar.gz) tar xzf "$1" -C "$2" ;;
     *.AppImage) chmod +x "$1" && (cd "$2" && "$1" --appimage-extract >/dev/null) ;;
     *.deb) dpkg-deb -x "$1" "$2" ;;
-    *.rpm) rpm2cpio "$1" | (cd "$2" && cpio -idm --quiet) ;;
+    # Not a pipe: cpio stops reading early and pipefail would report rpm2cpio's SIGPIPE.
+    *.rpm) rpm2cpio "$1" >"$2.cpio" && (cd "$2" && cpio -idm --quiet <"$2.cpio") ;;
     *.exe) 7z x -y "-o$2" "$1" >/dev/null ;;
     # An administrative install only unpacks the files.
     *.msi) MSYS_NO_PATHCONV=1 timeout 180 msiexec /a "$(cygpath -w "$1")" /qn "TARGETDIR=$(cygpath -w "$2")" ;;
@@ -74,7 +75,7 @@ check() { # <package name> <unpacked folder>
   # The AppImage also carries Ubuntu libraries: each needs its package's copyright file and the licenses that file cites.
   if [[ $1 == *.AppImage ]]; then
     while IFS= read -r lib; do
-      for package in $(dpkg -S "*/$(basename "$lib")" 2>/dev/null | cut -d: -f1 | tr -d , | sort -u) none; do
+      for package in $(dpkg -S "*/$(basename "$lib")*" 2>/dev/null | cut -d: -f1 | tr -d , | sort -u) none; do
         [[ ! -s $2/squashfs-root/usr/share/doc/$package/copyright ]] || break
       done
       [[ $package != none ]] || fail "$1: no copyright file for ${lib##*/}"
