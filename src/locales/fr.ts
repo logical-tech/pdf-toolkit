@@ -261,7 +261,7 @@ export default {
   "Lingua": "Langue",
   "Versione": "Version",
   "Licenze": "Licences",
-  "CC BY-NC-SA 4.0; Ghostscript è AGPL-3.0": "CC BY-NC-SA 4.0 ; Ghostscript est sous licence AGPL-3.0",
+  "PolyForm Shield 1.0.0 (source-available); Ghostscript è AGPL-3.0": "PolyForm Shield 1.0.0 (source-available) ; Ghostscript est sous licence AGPL-3.0",
   "Mostra": "Afficher",
   "Aggiornamenti": "Mises à jour",
   "Installa e riavvia": "Installer et redémarrer",
