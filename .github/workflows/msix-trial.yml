@@ -1,0 +1,106 @@
+# Feasibility trial for a Microsoft Store package: builds the app without installers, wraps it in an MSIX with
+# placeholder identity, installs and drives it on the runner. Publishes nothing; the artifact is public for 5 days.
+name: MSIX trial
+
+on:
+  push:
+    branches: [smaddiona/msix-store]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msix-trial
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: key
+        shell: bash
+        run: echo "key=stage-${{ hashFiles('src/**', 'src-tauri/**', 'index.html', 'package.json', 'pnpm-lock.yaml', 'vite.config.ts', 'scripts/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md') }}" >> "$GITHUB_OUTPUT"
+      # The compiled app is reused until its sources change, so packaging can be iterated without rebuilding.
+      - uses: actions/cache@v4
+        id: stage
+        with:
+          path: stage
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.stage.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/fetch-ghostscript-windows.sh
+      - if: steps.stage.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - if: steps.stage.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.stage.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.stage.outputs.cache-hit != 'true'
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - if: steps.stage.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          # No bundle means no update artifacts, so no signing key is needed.
+          pnpm tauri build --no-bundle
+          mkdir stage
+          cp src-tauri/target/release/{pdf-toolkit,gs}.exe src-tauri/binaries/gsdll64.dll LICENSE THIRD_PARTY_NOTICES.md stage/
+          cp "$RUNNER_TEMP/ghostscript-win/unpacked/doc/COPYING" stage/GHOSTSCRIPT-COPYING.txt
+          ls -l stage
+
+  msix:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Server 2025, and a real Windows 11 client (Arm, running the x64 package in emulation).
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: stage
+          key: ${{ needs.build.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Package
+        shell: powershell
+        run: packaging/msix/pack.ps1
+      - name: Install and drive the app
+        shell: powershell
+        run: packaging/msix/trial.ps1
+      - name: Windows App Certification Kit
+        if: always()
+        shell: powershell
+        run: packaging/msix/wack.ps1
+      - name: Remove the throwaway certificate
+        if: always()
+        shell: powershell
+        run: Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=PDF Toolkit MSIX trial' | Remove-Item
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msix-trial-${{ matrix.os }}
+          path: |
+            out/unsigned/*.msix
+            out/evidence/
+          retention-days: 5

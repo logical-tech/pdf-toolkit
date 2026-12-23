@@ -245,6 +245,26 @@ async fn convert_pdfa(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Conversione PDF/A interrotta: {e}"))?
 }
 
+/// True inside the Microsoft Store package: the Store delivers its updates, so the in-app updater stays off.
+#[tauri::command]
+fn is_packaged() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+        }
+        const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+        let mut length = 0;
+        // SAFETY: a null buffer with length 0 is the documented way to only ask whether a package exists.
+        unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
 #[tauri::command]
 fn print_page(webview: tauri::Webview) -> Result<(), String> {
@@ -267,6 +287,7 @@ pub fn run() {
             convert_pdfa,
             compress_pdf,
             print_page,
+            is_packaged,
             mcp::mcp_set_tools,
             mcp::mcp_respond,
             mcp::mcp_status,

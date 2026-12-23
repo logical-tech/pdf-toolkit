@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OptionGroup, OptionRow, Segmented } from "@/components/Chrome";
 import { applyTheme, loadTheme, type Theme } from "@/lib/theme";
-import { appVersion, checkForUpdate, installUpdate, type Update } from "@/lib/update";
+import { appVersion, checkForUpdate, installUpdate, isPackaged, type Update } from "@/lib/update";
 import { openExternal } from "@/lib/desktop";
 import { LANGUAGES, lang, setLanguage, t, type Lang } from "@/lib/i18n";
 
@@ -25,9 +25,11 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [version, setVersion] = useState("");
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
+  const [packaged, setPackaged] = useState(false);
 
   useEffect(() => {
     appVersion().then(setVersion);
+    isPackaged().then(setPackaged);
   }, []);
 
   const check = async () => {
@@ -120,6 +122,7 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
               {t("Mostra")}
             </Button>
           </OptionRow>
+          {!packaged && (
           <div className="flex min-h-12 items-center justify-between gap-4 px-3.5 py-2.5">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-[13px] font-medium">{t("Aggiornamenti")}</span>
@@ -138,6 +141,7 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
               </Button>
             )}
           </div>
+          )}
         </OptionGroup>
         </>
         )}
