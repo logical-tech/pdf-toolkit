@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
 import { test } from "node:test";
-import { PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts } from "@cantoo/pdf-lib";
+import { PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts, type PDFRef } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
 import { NO_STAMPS, loadSource, type Item, type PageRef, type Source, type Work } from "./document.ts";
 import { exportPdf } from "./export.ts";
+import { parseRanges } from "./tools.ts";
 
 type Draw = (doc: PDFDocument) => Promise<void> | void;
 const A4: [number, number] = [595, 842];
@@ -81,4 +82,140 @@ test("cleaning the file removes the hidden data", async () => {
   const out = await exportPdf([src], work(refs(src)), { sanitize: true });
   assert.doesNotMatch(await everything(out), /NASCOSTO/);
   assert.deepEqual(await pageTexts(out), ["Testo"]);
+});
+
+const N = PDFName.of;
+const hex = (s: string) => PDFHexString.fromText(s);
+const add = (doc: PDFDocument, o: object): PDFRef => doc.context.register(doc.context.obj(o as never));
+const data = (doc: PDFDocument, text: string, dict: object = {}): PDFRef => doc.context.register(PDFRawStream.of(doc.context.obj(dict as never) as never, new TextEncoder().encode(text)));
+const box = [60, 700, 260, 720];
+
+/** Three pages, each carrying its own word in every place a PDF can hold one; the pages share one Resources, as LibreOffice and FPDF write them. */
+const crowded: Draw = async (doc) => {
+  const words = ["TENUTO1", "SEGRETO", "TENUTO3"];
+  await texts(...words)(doc);
+  const pages = doc.getPages();
+  const form = doc.getForm();
+  const [outline, article] = [doc.context.nextRef(), doc.context.nextRef()];
+  const xobjects: Record<string, PDFRef> = {};
+  const layers: Record<string, PDFRef> = {};
+  const [tags, items, dests]: [PDFRef[], PDFRef[], unknown[]] = [[], [], []];
+  pages.forEach((page, i) => {
+    const w = words[i];
+    xobjects[`Im${i}`] = data(doc, `${w}-image`, { Type: "XObject", Subtype: "Image", Width: 1, Height: `${w}-image`.length, BitsPerComponent: 8, ColorSpace: "DeviceGray" });
+    xobjects[`Fm${i}`] = data(doc, `(${w}-graphic) Tj`, { Type: "XObject", Subtype: "Form", BBox: [0, 0, 9, 9] });
+    layers[`L${i}`] = add(doc, { Type: "OCG", Name: hex(`${w}-layer`) });
+    page.node.set(N("Contents"), doc.context.obj([...page.node.normalizedEntries().Contents!.asArray(), data(doc, `/OC /L${i} BDC q /Im${i} Do Q /Fm${i} Do EMC`)]));
+
+    // One field at the top level whose widget does not name its page, one inside a group shared by all the pages.
+    for (const name of [`plain${i}`, `group.${w}`]) {
+      const field = form.createTextField(name);
+      field.setText(`${w}-value`);
+      field.addToPage(page, { x: 60, y: 300, width: 100, height: 20 });
+      if (name.startsWith("plain")) field.acroField.getWidgets()[0].dict.delete(N("P"));
+    }
+    const link = add(doc, { Type: "Annot", Subtype: "Link", Rect: box, Contents: hex(`${w}-link`), A: { S: "URI", URI: PDFString.of(`https://example.com/${w}-link`) } });
+    const note = doc.context.nextRef();
+    const popup = add(doc, { Type: "Annot", Subtype: "Popup", Rect: box, Parent: note });
+    doc.context.assign(note, doc.context.obj({ Type: "Annot", Subtype: "Text", Rect: box, T: hex(`${w}-who`), Contents: hex(`${w}-note`), Popup: popup }));
+    const reply = add(doc, { Type: "Annot", Subtype: "Text", Rect: box, Contents: hex(`${w}-reply`), IRT: note });
+    const file = add(doc, { Type: "Annot", Subtype: "FileAttachment", Rect: box, FS: { Type: "Filespec", F: PDFString.of(`${w}.txt`), EF: { F: data(doc, `${w}-file`) } } });
+    for (const a of [link, note, popup, reply, file]) page.node.addAnnot(a);
+
+    const art = i === 1 ? doc.context.nextRef() : article;
+    const bead = add(doc, { Type: "Bead", T: art, P: page.ref, R: box });
+    if (i !== 2) doc.context.assign(art, doc.context.obj({ Type: "Thread", F: bead, I: { Title: hex(`${w}-article`) } }));
+    if (i !== 2) doc.catalog.set(N("Threads"), doc.context.obj(i ? [article, art] : [art]));
+    page.node.set(N("B"), doc.context.obj([bead]));
+    page.node.set(N("Thumb"), data(doc, `${w}-thumb`));
+    page.node.set(N("Metadata"), data(doc, `${w}-xmp`));
+    page.node.set(N("PieceInfo"), doc.context.obj({ App: { Private: data(doc, `${w}-private`) } }));
+    page.node.set(N("AF"), doc.context.obj([add(doc, { Type: "Filespec", EF: { F: data(doc, `${w}-associated`) } })]));
+
+    const af = add(doc, { Type: "Filespec", EF: { F: data(doc, `${w}-formula`) } });
+    tags.push(add(doc, { Type: "StructElem", S: "Link", Pg: page.ref, Alt: hex(`${w}-alt`), ActualText: hex(`${w}-actual`), AF: [af], K: [0, { Type: "OBJR", Obj: link }, { Type: "OBJR", Obj: xobjects[`Fm${i}`] }] }));
+    items.push(add(doc, { Title: hex(`${w}-bookmark`), Parent: outline, Dest: i === 1 ? PDFString.of(`${w}-dest`) : [page.ref, "Fit"] }));
+    dests.push(PDFString.of(`${w}-dest`), [page.ref, "Fit"]);
+  });
+  // The last page's bookmark sits under the middle one's.
+  const item = (i: number) => doc.context.lookup(items[i]) as unknown as { set(k: PDFName, v: unknown): void };
+  item(0).set(N("Next"), items[1]), item(1).set(N("Prev"), items[0]);
+  item(1).set(N("First"), items[2]), item(1).set(N("Last"), items[2]), item(1).set(N("Count"), doc.context.obj(1)), item(2).set(N("Parent"), items[1]);
+  doc.context.assign(outline, doc.context.obj({ Type: "Outlines", First: items[0], Last: items[1], Count: 3 }));
+  doc.catalog.set(N("Outlines"), outline);
+  const shared = add(doc, { Font: pages[1].node.Resources()!.get(N("Font")), XObject: xobjects, Properties: layers });
+  pages.forEach((page) => {
+    for (const [k, v] of page.node.Resources()!.lookup(N("Font"))!.entries()) (doc.context.lookup(shared) as never as { lookup(k: PDFName): { set(k: PDFName, v: unknown): void } }).lookup(N("Font")).set(k, v);
+    page.node.set(N("Resources"), shared);
+  });
+  doc.catalog.set(N("OCProperties"), doc.context.obj({ OCGs: Object.values(layers), D: { Order: Object.values(layers), ON: Object.values(layers) } }));
+  doc.catalog.set(N("StructTreeRoot"), add(doc, { Type: "StructTreeRoot", K: [add(doc, { Type: "StructElem", S: "Document", K: tags })] }));
+  await doc.attach(new TextEncoder().encode("TENUTO-attached"), "fattura.xml");
+  doc.catalog.set(N("Names"), doc.context.obj({ ...Object.fromEntries((doc.catalog.lookup(N("Names")) as never as { entries(): [PDFName, never][] } | undefined)?.entries().map(([k, v]) => [k.decodeText(), v]) ?? []), Dests: { Names: dests } } as never));
+};
+
+const secrets = (all: string) => [...new Set(all.match(/SEGRETO(?!-bookmark|-dest)[-\w]*/g) ?? [])].sort();
+const kinds = ["image", "graphic", "layer", "value", "link", "note", "reply", "file", "thumb", "xmp", "private", "associated"];
+
+test("no word of a removed page is left anywhere, and the other pages keep theirs", async () => {
+  const [a, b, blank] = [await source("a", crowded), await source("b", crowded), await source("c", texts("Base"))];
+  const before = await everything(a.bytes);
+  for (const kind of [...kinds, "article", "alt", "actual", "formula", "bookmark", "dest"]) assert.match(before, new RegExp(`SEGRETO-${kind}`), `the sample has ${kind}`);
+  for (const [name, sources, src] of [["open file", [a], a], ["added file", [blank, b], b]] as const) {
+    const all = refs(src);
+    const [first, , last] = all;
+    const lead = src === b ? refs(blank) : [];
+    const jobs: [string, Work, { layout?: "2up" }?][] = [
+      ["delete", work([...lead, first, last])],
+      ["extract", work([last])],
+      ...parseRanges("1, 3", 3)!.map((g): [string, Work] => [`split ${g}`, work(g.map((n) => all[n - 1]))]),
+      ["black out", work([...lead, ...all], { items: [redact(all[1].id)] })],
+      ["two per sheet", work([...lead, first, last]), { layout: "2up" }],
+    ];
+    for (const [job, w, opts] of jobs) {
+      const out = await exportPdf([...sources], w, opts);
+      const found = await everything(out);
+      assert.deepEqual(secrets(found), [], `${job}, ${name}`);
+      assert.equal((await open(out)).numPages, opts ? Math.ceil(w.pages.length / 2) : w.pages.length);
+      // Laying out and blacking out bake the pages in: only plain page removal must keep the rest as it was.
+      if (job !== "delete") continue;
+      for (const page of ["TENUTO1", "TENUTO3"]) for (const kind of kinds) assert.match(found, new RegExp(`${page}-${kind}`), `${page} ${kind}, ${name}`);
+    }
+  }
+});
+
+test("a page of an added file leaves nothing behind in what the file's pages share", async () => {
+  const shared: Draw = async (doc) => {
+    await texts("Uno", "Due")(doc);
+    const xobject = { A: data(doc, "TENUTO", { Subtype: "Image" }), B: data(doc, "SEGRETO", { Subtype: "Image" }) };
+    const resources = add(doc, { XObject: xobject });
+    doc.getPages().forEach((page, i) => {
+      page.node.set(N("Resources"), resources);
+      page.node.set(N("Contents"), data(doc, i ? "/B Do" : "/A Do"));
+    });
+  };
+  const [base, added] = [await source("c", texts("Base")), await source("b", shared)];
+  const found = await everything(await exportPdf([base, added], work([...refs(base), refs(added)[0]])));
+  assert.match(found, /TENUTO/);
+  assert.deepEqual(secrets(found), []);
+});
+
+test("a damaged file whose annotations point at the page tree still saves", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due")(doc);
+    for (const page of doc.getPages()) page.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Widget", Rect: box, Parent: doc.catalog.get(N("Pages")) }));
+  });
+  const [first, second] = refs(src);
+  assert.deepEqual(await pageTexts(await exportPdf([src], work([first]))), ["Uno"]);
+  assert.equal((await open(await exportPdf([src], work([second]), { layout: "2up" }))).numPages, 1);
+});
+
+test("the form fields of the pages that stay keep working", async () => {
+  const src = await source("a", crowded);
+  const [first, , last] = refs(src);
+  const out = await exportPdf([src], work([first, last], { edits: { plain1: "SEGRETO-typed", "group.TENUTO3": "nuovo" } }));
+  assert.deepEqual(secrets(await everything(out)), []);
+  const form = (await PDFDocument.load(out)).getForm();
+  assert.deepEqual(form.getFields().map((f) => f.getName()).sort(), ["group.TENUTO1", "group.TENUTO3", "plain0", "plain2"]);
+  assert.equal(form.getTextField("group.TENUTO3").getText(), "nuovo");
 });
