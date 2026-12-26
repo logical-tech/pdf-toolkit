@@ -125,7 +125,10 @@ import { writerTools } from "@/writer/mcp";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 // The text editor loads when the first document opens.
-const loadWriter = () => import("@/writer/WriterView");
+const loadWriter = () =>
+  import("@/writer/WriterView").catch(() => {
+    throw new Error(t("L'editor dei documenti non si è caricato. Chiudi PDF Toolkit e riaprilo."));
+  });
 const WriterView = lazy(async () => ({ default: (await loadWriter()).WriterView }));
 
 // `path` is the file "Salva" overwrites; documents built from drops, images or a .p7m have none until "Salva come".
@@ -345,7 +348,7 @@ export default function App() {
     setStampsOpen(false);
     if (writer) setMode("writer");
   };
-  const newDocument = () => openWriter({ file: null, name: t("Documento senza titolo"), saved: null });
+  const newDocument = () => openWriter({ file: null, name: t("Documento senza titolo"), saved: null }).catch((e) => toast.error((e as Error).message));
   const openFile = async (file: OpenedFile | null) => {
     if (file && /\.lptk$/i.test(file.name)) {
       const parsed = parseLptk(file.bytes);
