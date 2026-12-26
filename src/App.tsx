@@ -77,6 +77,7 @@ import { Tour, tourSeen, type TourName } from "@/components/Tour";
 import { PasswordDialog, SaveDialog, StampsPanel } from "@/components/Dialogs";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { SearchBar } from "@/components/SearchBar";
+import { mayClose, type Open } from "@/lib/closing";
 import { SidePanel } from "@/components/SidePanel";
 import { ComparePanel } from "@/components/ComparePanel";
 import {
@@ -115,7 +116,7 @@ import { checkForUpdate, type Update } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
 import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
-import { build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
+import { needsOptions, build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
 import { cn } from "@/lib/utils";
 import { lang, locale, t } from "@/lib/i18n";
 import type { WriterHandle } from "@/writer/api";
@@ -242,23 +243,10 @@ export default function App() {
     await new Promise((r) => setTimeout(r)); // React has rendered it by then
   };
   // What is open, as of the last render: closing asks about each unsaved one and can save it on the spot.
-  const openNow = useRef<Record<"pdf" | "writer", { name: string; dirty: boolean; save: () => Promise<boolean> }>>(null!);
+  const openNow = useRef<Record<"pdf" | "writer", Open>>(null!);
   const confirmDiscard = async (...closing: ("pdf" | "writer")[]) => {
     await commitTyping();
-    for (const k of closing) {
-      const { name, dirty } = openNow.current[k];
-      if (!dirty) continue;
-      const lost = t("Se non le salvi, le modifiche andranno perse.");
-      const title = t("Salvare le modifiche a «{name}»?", { name });
-      if (!isTauri()) {
-        if (!window.confirm(t("Le modifiche non salvate andranno perse. Continuare?"))) return false;
-        continue;
-      }
-      const buttons = { yes: t("Salva"), no: t("Non salvare"), cancel: t("Annulla") };
-      const answer = await message(lost, { title, kind: "warning", buttons });
-      if (answer === buttons.yes ? !(await openNow.current[k].save()) : answer !== buttons.no) return false;
-    }
-    return true;
+    return mayClose(closing.map((k) => () => openNow.current[k]));
   };
 
   // A signed .p7m opens as the PDF it wraps; it cannot be saved back in place.
@@ -457,10 +445,7 @@ export default function App() {
     return folder ? t("«{name}» nella cartella «{folder}»", { name: out.name, folder }) : out.name;
   };
   // Straight to the file chooser; the options come first only when they would change the file, or drop the protection it had.
-  const saveCopy = async () => {
-    const plain = !doc?.protection.password && !doc?.protection.restrict && JSON.stringify({ ...options, title: "", author: "" }) === JSON.stringify(DEFAULT_OPTIONS);
-    return plain ? saveAs() : (setSaveOpen(true), false);
-  };
+  const saveCopy = async () => (doc && needsOptions(doc.protection, options) ? (setSaveOpen(true), false) : saveAs());
   const save = async () => {
     const path = doc?.path;
     if (!path) return saveCopy();

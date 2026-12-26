@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
 import { compressWithGhostscript } from "./desktop.ts";
-import { loadSource, NO_STAMPS } from "./document.ts";
-import { overwritePdf } from "./save.ts";
+import { DEFAULT_OPTIONS, loadSource, NO_STAMPS } from "./document.ts";
+import { needsOptions, overwritePdf } from "./save.ts";
 
 /** Answers the app's calls to the backend with an empty file, and keeps them. */
 function backend() {
@@ -24,6 +24,14 @@ test("saving over the open file keeps the password it has", async () => {
   assert.deepEqual(calls.map((c) => [c.command, c.headers.path]), [["save_file", encodeURIComponent("/in/però.pdf")]]);
   await assert.rejects(getDocument({ data: calls[0].body.slice(), verbosity: 0 }).promise, { name: "PasswordException" });
   assert.equal((await getDocument({ data: calls[0].body.slice(), password: "scelta", verbosity: 0 }).promise).numPages, 1);
+});
+
+test("a copy of a protected file goes through the options, a plain one does not", () => {
+  const plain = { password: "", restrict: null, pdfa: false };
+  assert.equal(needsOptions(plain, { ...DEFAULT_OPTIONS, title: "Titolo del file", author: "Anna" }), false);
+  assert.equal(needsOptions({ ...plain, password: "scelta" }, DEFAULT_OPTIONS), true);
+  assert.equal(needsOptions({ ...plain, restrict: { owner: "x", print: false, copy: false, modify: false } } as never, DEFAULT_OPTIONS), true);
+  assert.equal(needsOptions(plain, { ...DEFAULT_OPTIONS, password: "nuova" }), true);
 });
 
 test("the strong compression reaches the backend, and only when chosen", async () => {

@@ -95,6 +95,12 @@ function boxOf(viewport: PageViewport, rect: Rect) {
   return { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
 }
 
+export const CommentText = ({ text, className }: { text: string; className: string }) => (
+  <p role="note" className={cn("float-panel absolute top-full mt-1.5 max-h-60 w-64 overflow-y-auto rounded-[10px] px-3 py-2 text-[13px] break-words whitespace-pre-wrap select-text", className)}>
+    {text}
+  </p>
+);
+
 // A comment already in the file, to read only. pdf.js draws its icon only when the file brings one, and never its text.
 function CommentMark({ comment, viewport }: { comment: Comment; viewport: PageViewport }) {
   const [open, setOpen] = useState(false);
@@ -123,9 +129,7 @@ function CommentMark({ comment, viewport }: { comment: Comment; viewport: PageVi
         {!comment.drawn && <MessageSquareText className="size-[65%]" strokeWidth={1.75} />}
       </button>
       {open && (
-        <p role="note" className={cn("float-panel absolute top-full mt-1.5 max-h-60 w-64 overflow-y-auto rounded-[10px] px-3 py-2 text-[13px] break-words whitespace-pre-wrap select-text", right ? "right-0" : "left-0")}>
-          {comment.text}
-        </p>
+        <CommentText text={comment.text} className={right ? "right-0" : "left-0"} />
       )}
     </div>
   );
