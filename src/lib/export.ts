@@ -121,9 +121,28 @@ function usedNames(doc: PDFDocument, content: PDFObject | undefined, resources: 
   }
 }
 
-// Every object that `roots` need to be shown. It stops at other pages, the document's own structures and the accessibility tree, goes from a field up to its
-// group but not down to the other fields. With `unused` it follows only the resources in use and lists the others there.
-function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFObject[]) {
+// Every dictionary in the file, those written inside other objects included.
+function allDicts(doc: PDFDocument): PDFDict[] {
+  const out: PDFDict[] = [];
+  const stack = doc.context.enumerateIndirectObjects().map(([, o]) => o);
+  while (stack.length) {
+    const o = stack.pop()!;
+    const dict = o instanceof PDFStream ? o.dict : o;
+    if (dict instanceof PDFDict) out.push(dict);
+    for (const v of o instanceof PDFArray ? o.asArray() : dict instanceof PDFDict ? dict.values() : []) if (!(v instanceof PDFRef)) stack.push(v);
+  }
+  return out;
+}
+
+// What an action acts upon, by kind of action. The page can be shown without it: when it is a removed page's, it goes.
+const TARGETS: Record<string, string[] | undefined> = {
+  ResetForm: ["Fields"], SubmitForm: ["Fields"], Hide: ["T"], SetOCGState: ["State"], Thread: ["D", "B"],
+  Rendition: ["AN"], Movie: ["Annotation"], RichMediaExecute: ["TA"], GoTo3DView: ["TA"],
+};
+
+// Every object that `roots` need to be shown. It stops at other pages, their annotations (`theirs`), the document's own structures and the accessibility tree,
+// goes from a field up to its group but not down to the other fields. With `unused` it follows only the resources in use and lists the others there.
+function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], theirs?: Set<PDFObject>, unused?: PDFObject[]) {
   const start = new Set(roots);
   const skeleton = new Set<PDFObject>(doc.catalog.values()); // page tree, form, outline...: never part of a page
   const seen = new Set<PDFObject>();
@@ -131,7 +150,7 @@ function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFO
   const stack = roots.map((o) => ({ o, up: false }));
   while (stack.length) {
     const { o: value, up } = stack.pop()!;
-    if (!value || seen.has(value)) continue;
+    if (!value || seen.has(value) || (!up && theirs?.has(value))) continue;
     if (value instanceof PDFRef) {
       const o = doc.context.lookup(value);
       if (o instanceof PDFPageLeaf && !start.has(value)) continue;
@@ -145,9 +164,11 @@ function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFO
     if (value instanceof PDFArray) stack.push(...value.asArray().map((o) => ({ o, up: false })));
     const dict = value instanceof PDFStream ? value.dict : value;
     if (!(dict instanceof PDFDict)) continue;
+    const kind = dict.get(N("S"));
+    const targets = kind instanceof PDFName ? TARGETS[kind.decodeText()] : undefined;
     for (const [key, o] of dict.entries()) {
       const name = key.decodeText();
-      if (name === "SD" || (up && name === "Kids") || (name === "Parent" && dict instanceof PDFPageLeaf)) continue;
+      if (name === "SD" || targets?.includes(name) || (up && (name === "Kids" || name === "DParts")) || (name === "Parent" && dict instanceof PDFPageLeaf)) continue;
       // Only pages and streams have a content to tell which resources are in use; a Type 3 font needs all of its own.
       const res = unused && name === "Resources" && (value instanceof PDFStream || dict instanceof PDFPageLeaf) ? dict.lookup(key) : undefined;
       const names = res instanceof PDFDict ? usedNames(doc, value instanceof PDFStream ? value : dict.get(N("Contents")), res) : null;
@@ -169,12 +190,12 @@ function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFO
   return seen;
 }
 
-// The page each named destination opens, by name. Names of removed pages, often a heading, are deleted along the way.
+// The page each named destination opens, by name; empty when it does not say. Names of removed pages, often a heading, are deleted along the way.
 function namedPages(doc: PDFDocument, keep: Set<string>): Map<string, string> {
   const pages = new Map<string, string>();
   const stays = (name: string, value: PDFObject | undefined) => {
     const page = destPage(value);
-    if (page) pages.set(name, page);
+    pages.set(name, page ?? "");
     return !page || keep.has(page);
   };
   const old = doc.catalog.lookup(N("Dests"));
@@ -213,9 +234,8 @@ function destPage(dest: PDFObject | undefined): string | undefined {
 
 // Bookmarks of removed pages go and their children move up. Those of blacked out pages (tag → position in the saved file)
 // open the new page and lose the title, which usually repeats a heading.
-function pruneOutline(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, number>) {
+function pruneOutline(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, number>, named: Map<string, string>) {
   const keep = new Set(kept.map((p) => p.ref.tag));
-  const named = namedPages(doc, keep);
   const root = doc.catalog.lookup(N("Outlines"));
   if (!(root instanceof PDFDict)) return;
   const at = (ref: PDFObject | undefined) => doc.context.lookup(ref) as PDFDict;
@@ -264,7 +284,111 @@ function pruneOutline(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, nu
 }
 
 // Lists whose entries can go one by one; in any other array the position counts, so a missing object becomes null.
-const LISTS = ["Annots", "B", "CO", "Fields", "K", "Kids", "OCGs", "OFF", "ON", "Order", "Threads"].map((k) => N(k));
+const LISTS = ["Annots", "B", "CO", "DParts", "Fields", "K", "Kids", "Next", "OCGs", "OFF", "ON", "Order", "RBGroups", "State", "T", "Threads"].map((k) => N(k));
+
+// Removes every reference to the objects that are gone.
+function forget(doc: PDFDocument, gone: Set<PDFObject>) {
+  const walk = (o: PDFObject | undefined, list = false) => {
+    if (o instanceof PDFArray)
+      for (let i = o.size() - 1; i >= 0; i--) {
+        if (!gone.has(o.get(i))) walk(o.get(i), list);
+        else if (list) o.remove(i);
+        else o.set(i, PDFNull);
+      }
+    const dict = o instanceof PDFStream ? o.dict : o;
+    if (!(dict instanceof PDFDict)) return;
+    for (const [k, v] of dict.entries()) {
+      if (gone.has(v)) dict.delete(k);
+      else if (LISTS.includes(k)) walk(dict.lookup(k) instanceof PDFArray ? dict.lookup(k) : v, true);
+      else walk(v);
+    }
+  };
+  // Arrays last: only the dictionary that names a list tells that it is one.
+  const objects = doc.context.enumerateIndirectObjects().map(([, o]) => o);
+  for (const arrays of [false, true]) for (const o of objects) if (o instanceof PDFArray === arrays) walk(o);
+}
+
+// Deletes the texts of the accessibility tags whose content is gone. `lost` tells it for a page, `gone` and `shown` for an annotation.
+function scrubTags(doc: PDFDocument, lost: (page?: string) => boolean, gone: Set<PDFObject>, shown: Set<PDFObject>) {
+  const seen = new Set<PDFDict>();
+  const scrub = (node: PDFObject | undefined, page?: string): boolean => {
+    const o = node instanceof PDFRef ? doc.context.lookup(node) : node;
+    if (o instanceof PDFArray) return o.asArray().map((k) => scrub(k, page)).includes(true);
+    const object = o instanceof PDFDict ? o.get(N("Obj")) : undefined;
+    if (object && (gone.has(object) || shown.has(object))) return gone.has(object);
+    if (!(o instanceof PDFDict)) return lost(page);
+    if (seen.has(o)) return false;
+    seen.add(o);
+    const pg = o.get(N("Pg"));
+    const own = pg instanceof PDFRef ? pg.tag : page;
+    const hit = o.has(N("K")) ? scrub(o.get(N("K")), own) : lost(own);
+    if (hit) for (const key of ["ActualText", "Alt", "E", "Phoneme", "T", "A", "AF"]) o.delete(N(key));
+    return hit;
+  };
+  scrub(doc.catalog.get(N("StructTreeRoot")));
+}
+
+// Links and buttons name what they open or act upon, and a name can tell a lot ("dismissal-smith"). Those that lead to a page
+// that is not saved, or to nothing, lose it. Adds to `gone` the actions left with nowhere to go.
+function dropTargets(doc: PDFDocument, keep: Set<string>, named: Map<string, string>, gone: Set<PDFObject>) {
+  const value = (o: PDFObject | undefined) => (o instanceof PDFRef ? doc.context.lookup(o) : o);
+  const dead = (dest: PDFObject | undefined) => {
+    const name = textOf(dest);
+    if (name && !named.has(name)) return true;
+    const page = destPage(dest) ?? named.get(name);
+    return !!page && !keep.has(page);
+  };
+  const dicts = allDicts(doc);
+  const fields = new Set<string>();
+  const fieldName = (field: PDFDict, depth = 0): string => {
+    const parent = field.lookup(N("Parent"));
+    const above = parent instanceof PDFDict && depth < 50 ? fieldName(parent, depth + 1) : "";
+    return [above, textOf(field.lookup(N("T")))].filter(Boolean).join(".");
+  };
+  for (const [ref, o] of doc.context.enumerateIndirectObjects()) if (!gone.has(ref) && o instanceof PDFDict && (o.has(N("FT")) || o.has(N("Kids")) || o.has(N("Parent")))) fields.add(fieldName(o));
+  const unknown = (o: PDFObject | undefined) => (o instanceof PDFString || o instanceof PDFHexString) && !fields.has(o.decodeText());
+  for (const dict of dicts) {
+    for (const key of ["Dest", "OpenAction"]) if (dead(dict.lookup(N(key)))) dict.delete(N(key));
+    const hide = dict.get(N("S")) === N("Hide");
+    if (hide && unknown(dict.lookup(N("T")))) dict.delete(N("T"));
+    const list = dict.lookup(N(hide ? "T" : "Fields"));
+    if (list instanceof PDFArray) for (let i = list.size() - 1; i >= 0; i--) if (unknown(value(list.get(i)))) list.remove(i);
+    for (const v of dict.values())
+      for (const o of value(v) instanceof PDFArray ? [...(value(v) as PDFArray).asArray(), v] : [v]) {
+        const action = value(o);
+        if (action instanceof PDFDict && action.get(N("S")) === N("GoTo") && dead(action.lookup(N("D")))) gone.add(o);
+      }
+  }
+}
+
+// Titles of layer groups with no layer left.
+function dropEmptyGroups(doc: PDFDocument) {
+  const prune = (list: PDFArray) => {
+    for (let i = list.size() - 1; i >= 0; i--) {
+      const group = list.lookup(i);
+      if (!(group instanceof PDFArray)) continue;
+      prune(group);
+      if (group.asArray().every((o) => !(o instanceof PDFRef || o instanceof PDFArray))) list.remove(i);
+    }
+  };
+  for (const dict of allDicts(doc)) if (dict.lookup(N("Order")) instanceof PDFArray) prune(dict.lookup(N("Order")) as PDFArray);
+}
+
+// The file's own description may carry a small picture of its first page.
+function dropThumbnail(doc: PDFDocument) {
+  const xmp = doc.catalog.lookup(N("Metadata"));
+  if (!(xmp instanceof PDFRawStream)) return;
+  let text: string | undefined;
+  try {
+    text = Array.from(decodePDFRawStream(xmp).decode(), (c) => String.fromCharCode(c)).join("");
+  } catch {
+    // unreadable: it goes as a whole
+  }
+  const left = text?.replace(/<([\w.-]+:)?Thumbnails\b[^>]*>[^]*?<\/\1Thumbnails\s*>/g, "");
+  if (left === text && text && !text.replace(/\0/g, "").includes("Thumbnails")) return;
+  if (!left || left.replace(/\0/g, "").includes("Thumbnails")) return void doc.catalog.delete(N("Metadata"));
+  doc.catalog.set(N("Metadata"), doc.context.register(doc.context.flateStream(Uint8Array.from(left, (c) => c.charCodeAt(0)), { Type: "Metadata", Subtype: "XML" })));
+}
 
 // One rule for everything the user removed: whatever only the pages that are not saved use is deleted, wherever it is also
 // listed (shared resources, field groups, accessibility tree, layers, articles), and so are the references to it.
@@ -277,53 +401,44 @@ function stripPages(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, numb
   const objects = ctx.enumerateIndirectObjects();
   const dropped = new Map(objects.flatMap(([ref, o]) => (o instanceof PDFPageLeaf && !keep.has(ref.tag) ? [[ref.tag, o] as const] : [])));
   if (!dropped.size && whole) return;
-  pruneOutline(doc, kept, blacked);
-
   const { catalog } = doc;
-  const byPage = ["Pages", "StructTreeRoot", "Outlines", "Threads", "OCProperties", "Dests", "AcroForm", "Names"].map((k) => N(k));
+  const named = namedPages(doc, keep);
+  pruneOutline(doc, kept, blacked, named);
+  dropThumbnail(doc);
+  // Labels go by position: with pages missing they would name the wrong ones, and those of a removed chapter would stay.
+  if (dropped.size > blacked.size) catalog.delete(N("PageLabels"));
+  // Private data of the program that made the file (Illustrator, InDesign), which may hold a second copy of any page.
+  const resources = nameLists(doc);
+  for (const dict of allDicts(doc)) if (!resources.has(dict)) dict.delete(N("PieceInfo"));
+
+  const byPage = ["Pages", "StructTreeRoot", "Outlines", "Threads", "OCProperties", "Dests", "AcroForm", "Names", "DPartRoot"].map((k) => N(k));
   const names = (catalog.lookupMaybe(N("Names"), PDFDict)?.entries() ?? []).flatMap(([k, v]) => (k === N("Dests") ? [] : [v]));
-  const unused: PDFObject[] = [];
-  const shared = reach(doc, [...catalog.entries().flatMap(([k, v]) => (byPage.includes(k) ? [] : [v])), catalog.AcroForm()?.get(N("DR")), ...names]);
-  const needed = reach(doc, kept.map((p) => p.ref), unused);
+  const shown = new Set(kept.flatMap((p) => p.node.Annots()?.asArray() ?? []));
   // A widget no saved page shows belongs to a removed one, even when it does not say which.
-  const widgets = objects.flatMap(([ref, o]) => {
-    if (!(o instanceof PDFDict) || o.get(N("Subtype")) !== N("Widget") || needed.has(ref)) return [];
+  const theirs = new Set<PDFObject>([...dropped.values()].flatMap((node) => node.Annots()?.asArray() ?? []));
+  for (const [ref, o] of objects) {
+    if (!(o instanceof PDFDict)) continue;
     const page = o.get(N("P"));
-    return page instanceof PDFRef && keep.has(page.tag) ? [] : [ref];
-  });
+    const tag = page instanceof PDFRef ? page.tag : "";
+    if (o.get(N("Subtype")) === N("Widget") ? !keep.has(tag) : o.has(N("Rect")) && dropped.has(tag)) theirs.add(ref);
+  }
+  for (const ref of shown) theirs.delete(ref);
+  const unused: PDFObject[] = [];
+  const shared = reach(doc, [...catalog.entries().flatMap(([k, v]) => (byPage.includes(k) ? [] : [v])), catalog.AcroForm()?.get(N("DR")), ...names], theirs);
+  const needed = reach(doc, kept.map((p) => p.ref), theirs, unused);
   const gone = new Set<PDFObject>();
-  for (const o of reach(doc, [...unused, ...widgets, ...objects.flatMap(([ref]) => (dropped.has(ref.tag) ? [ref] : []))]))
+  for (const o of reach(doc, [...unused, ...theirs, ...objects.flatMap(([ref]) => (dropped.has(ref.tag) ? [ref] : []))]))
     if (o instanceof PDFRef && !dropped.has(o.tag) && !needed.has(o) && !shared.has(o)) gone.add(o);
 
-  const seen = new Set<PDFDict>();
-  // Whether any of the element's content is on a dropped page; its texts are deleted when it is.
-  const scrub = (node: unknown, page?: string): boolean => {
-    const o = node instanceof PDFRef ? ctx.lookup(node) : node;
-    if (o instanceof PDFArray) return o.asArray().map((k) => scrub(k, page)).includes(true);
-    if (!(o instanceof PDFDict)) return !page || dropped.has(page);
-    if (seen.has(o)) return false;
-    seen.add(o);
-    const pg = o.get(N("Pg"));
-    const own = pg instanceof PDFRef ? pg.tag : page;
-    const hit = o.has(N("K")) ? scrub(o.get(N("K")), own) : !own || dropped.has(own);
-    if (hit) for (const key of ["ActualText", "Alt", "E", "T", "A", "AF"]) o.delete(N(key));
-    return hit;
-  };
-  scrub(catalog.get(N("StructTreeRoot")));
-
-  for (const node of dropped.values()) for (const key of node.keys()) if (!["Type", "Parent", "MediaBox"].includes(key.decodeText())) node.delete(key);
-  for (const ref of gone) ctx.delete(ref as PDFRef);
-  const forget = (o: PDFObject, list = false) => {
-    if (o instanceof PDFArray)
-      for (let i = o.size() - 1; i >= 0; i--) {
-        if (!gone.has(o.get(i))) forget(o.get(i), list);
-        else if (list) o.remove(i);
-        else o.set(i, PDFNull);
-      }
-    const dict = o instanceof PDFStream ? o.dict : o;
-    if (dict instanceof PDFDict) for (const [k, v] of dict.entries()) gone.has(v) ? dict.delete(k) : forget(v, LISTS.includes(k));
-  };
-  for (const [, o] of ctx.enumerateIndirectObjects()) forget(o);
+  if (dropped.size) scrubTags(doc, (page) => !page || dropped.has(page), gone, shown);
+  for (const node of dropped.values()) {
+    for (const key of node.keys()) if (!["Type", "MediaBox"].includes(key.decodeText())) node.delete(key);
+    node.set(N("Parent"), catalog.get(N("Pages"))!); // the branch it hung from may have resources of its own
+  }
+  dropTargets(doc, keep, named, gone);
+  for (const o of gone) if (o instanceof PDFRef) ctx.delete(o);
+  forget(doc, gone);
+  dropEmptyGroups(doc);
 }
 
 // pdf-lib writes every object it ever loaded, reachable or not; keep only what the trailer still reaches.
@@ -344,7 +459,21 @@ function dropUnreachable(doc: PDFDocument) {
   for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref.tag)) ctx.delete(ref);
 }
 
-// Metadata, scripts, attachments and private application data that travel unseen with a PDF.
+// Dictionaries whose keys are names somebody chose, not words of the format: a picture may well be called "AA".
+function nameLists(doc: PDFDocument): Set<PDFDict> {
+  const out = new Set<PDFDict>();
+  const add = (o: PDFObject | undefined) => o instanceof PDFDict && out.add(o);
+  for (const dict of allDicts(doc)) {
+    for (const key of ["Resources", "DR", "AP"]) {
+      const lists = dict.lookup(N(key));
+      if (lists instanceof PDFDict) for (const k of lists.keys()) add(lists.lookup(k));
+    }
+    for (const key of ["CharProcs", "Dests", "ClassMap", "RoleMap", "Colorants"]) add(dict.lookup(N(key)));
+  }
+  return out;
+}
+
+// Metadata, scripts, attachments, signatures and private application data that travel unseen with a PDF.
 function sanitize(doc: PDFDocument) {
   for (const key of ["OpenAction", "Names"]) doc.catalog.delete(N(key));
   const info = doc.context.lookup(doc.context.trailerInfo.Info);

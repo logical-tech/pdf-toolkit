@@ -179,7 +179,7 @@ test("no word of a removed page is left anywhere, and the other pages keep their
       assert.equal((await open(out)).numPages, opts ? Math.ceil(w.pages.length / 2) : w.pages.length);
       // Laying out and blacking out bake the pages in: only plain page removal must keep the rest as it was.
       if (job !== "delete") continue;
-      for (const page of ["TENUTO1", "TENUTO3"]) for (const kind of kinds) assert.match(found, new RegExp(`${page}-${kind}`), `${page} ${kind}, ${name}`);
+      for (const page of ["TENUTO1", "TENUTO3"]) for (const kind of kinds) if (kind !== "private") assert.match(found, new RegExp(`${page}-${kind}`), `${page} ${kind}, ${name}`);
     }
   }
 });
@@ -369,4 +369,139 @@ test("symbols made of pictures stay on every page that is kept", async () => {
   });
   const page = (await PDFDocument.load(out)).getPages()[0].node;
   assert.ok(page.Resources()!.lookup(N("XObject"))!.toString().includes("/Im1"), "the mask keeps its picture");
+});
+
+test("buttons, actions and scripts of a kept page do not hold on to a removed page", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due", "Tre")(doc);
+    const [first, second, third] = doc.getPages();
+    const form = doc.getForm();
+    const field = (name: string, page: typeof first) => {
+      const f = form.createTextField(name);
+      f.setText(`${name}-value`);
+      f.addToPage(page, { x: 60, y: 300, width: 100, height: 20 });
+      return f.acroField;
+    };
+    const kept = field("TENUTO.campo", first);
+    const lost = field("SEGRETO.campo", second);
+    const group = lost.dict.get(N("Parent"))!;
+    const widget = lost.getWidgets()[0].dict;
+    const widgetRef = doc.context.enumerateIndirectObjects().find(([, o]) => o === widget)![0];
+    const names = [PDFString.of("SEGRETO.campo"), PDFString.of("TENUTO.campo")];
+    const layer = add(doc, { Type: "OCG", Name: hex("SEGRETO-layer") });
+    second.node.set(N("Resources"), doc.context.obj({ Font: {}, XObject: {}, ExtGState: {}, Properties: { L: layer } } as never));
+    second.node.set(N("Contents"), data(doc, "/OC /L BDC EMC"));
+    const keptLayer = add(doc, { Type: "OCG", Name: hex("TENUTO-layer") });
+    first.node.Resources()!.set(N("Properties"), doc.context.obj({ L: keptLayer } as never));
+    first.node.set(N("Contents"), doc.context.obj([...first.node.normalizedEntries().Contents!.asArray(), data(doc, "/OC /L BDC EMC")]));
+    const ocgs = [layer, keptLayer];
+    doc.catalog.set(N("OCProperties"), doc.context.obj({ OCGs: ocgs, D: { Order: [[hex("SEGRETO-layers"), layer], [hex("TENUTO-layers"), keptLayer]], RBGroups: [ocgs] } } as never));
+    const thread = doc.context.nextRef();
+    const bead = add(doc, { Type: "Bead", T: thread, P: second.ref, R: box });
+    doc.context.assign(thread, doc.context.obj({ Type: "Thread", F: bead, I: { Title: hex("SEGRETO-article") } } as never));
+    second.node.set(N("B"), doc.context.obj([bead]));
+    doc.catalog.set(N("Threads"), doc.context.obj([thread]));
+    const screen = add(doc, { Type: "Annot", Subtype: "Screen", Rect: box, P: second.ref, Contents: hex("SEGRETO-screen") });
+    const stray = add(doc, { Type: "Annot", Subtype: "Text", Rect: box, Contents: hex("SEGRETO-stray") });
+    second.node.addAnnot(screen), second.node.addAnnot(stray);
+
+    const fields = [group, widgetRef, kept.ref, ...names];
+    const actions = [
+      { S: "ResetForm", Fields: fields }, { S: "SubmitForm", F: PDFString.of("https://example.com/ok"), Fields: add(doc, fields) }, { S: "Hide", T: widgetRef }, { S: "Hide", T: [group, ...names] },
+      { S: "Hide", T: names[0] }, { S: "SetOCGState", State: ["OFF", layer, keptLayer] }, { S: "Thread", D: thread, B: bead }, { S: "Rendition", OP: 1, AN: screen }, { S: "Movie", Annotation: screen },
+      { S: "RichMediaExecute", TA: screen, CMD: { C: PDFString.of("x") } }, { S: "GoTo3DView", TA: screen }, { S: "Trans", Next: [{ S: "ResetForm", Fields: [group] }, { S: "Hide", T: group }] },
+    ];
+    for (const A of actions) first.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, A }));
+    first.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, AA: { E: add(doc, actions[2]) } }));
+    first.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Text", Rect: box, Contents: hex("risposta"), IRT: stray }));
+    first.node.set(N("AA"), doc.context.obj({ O: actions[0] } as never));
+    kept.dict.set(N("AA"), doc.context.obj({ C: { S: "JavaScript", JS: PDFString.of("somma()"), Next: actions[0] } } as never));
+    kept.dict.set(N("Lock"), doc.context.obj({ Type: "SigFieldLock", Action: "Include", Fields: names } as never));
+    doc.catalog.set(N("AA"), doc.context.obj({ WS: actions[0] } as never));
+    doc.catalog.set(N("OpenAction"), doc.context.obj(actions[11] as never));
+    doc.catalog.set(N("Names"), doc.context.obj({ JavaScript: { Names: [PDFString.of("avvio"), { S: "JavaScript", JS: PDFString.of("avvio()"), Next: actions[2] }] } } as never));
+    doc.getForm().acroForm.dict.set(N("CO"), doc.context.obj([lost.ref, kept.ref]));
+    third.node.set(N("PresSteps"), doc.context.obj({ Type: "NavNode", NA: actions[0] } as never));
+  });
+  assert.deepEqual(secrets(await everything(src.bytes)), ["SEGRETO", "SEGRETO-article", "SEGRETO-layer", "SEGRETO-layers", "SEGRETO-screen", "SEGRETO-stray"]);
+  const [first, , third] = refs(src);
+  const base = await source("c", texts("Base"));
+  for (const [name, sources, lead] of [["open file", [src], []], ["added file", [base, src], refs(base)]] as const) {
+    const out = await exportPdf([...sources], work([...lead, first, third]));
+    const found = await everything(out);
+    assert.deepEqual(secrets(found), [], name);
+    for (const word of ["TENUTO-layer", "somma()", "https://example.com/ok"]) assert.ok(found.includes(word), `${word}, ${name}`);
+    const doc = await PDFDocument.load(out);
+    const [annot] = doc.getPages()[lead.length].node.Annots()!.asArray().map((a) => doc.context.lookup(a) as never as { lookup(k: PDFName): { lookup(k: PDFName): { size(): number; toString(): string } } | undefined }).filter((a) => a.lookup(N("A")));
+    const list = annot.lookup(N("A"))!.lookup(N("Fields"));
+    assert.equal(list.size(), 2, `the button keeps its own field, ${name}`);
+    assert.doesNotMatch(list.toString(), /null/);
+    if (lead.length) continue;
+    assert.equal(doc.getForm().getTextField("TENUTO.campo").getText(), "TENUTO.campo-value");
+    assert.deepEqual(doc.getForm().getFields().map((f) => f.getName()), ["TENUTO.campo"]);
+  }
+});
+
+test("private copies, thumbnails, labels and links to a removed page go with it", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due", "Tre")(doc);
+    const [first, second, third] = doc.getPages();
+    const priv = { Illustrator: { Private: data(doc, "SEGRETO-private") } };
+    doc.catalog.set(N("PieceInfo"), doc.context.obj(priv as never));
+    first.node.set(N("PieceInfo"), doc.context.obj(priv as never));
+    const xmp = '<x:xmpmeta><dc:title>TENUTO-titolo</dc:title><xmp:Thumbnails><rdf:Alt><rdf:li><xmpGImg:image>SEGRETO-thumb</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails></x:xmpmeta>';
+    doc.catalog.set(N("Metadata"), data(doc, xmp, { Type: "Metadata", Subtype: "XML" }));
+    doc.catalog.set(N("PageLabels"), doc.context.obj({ Nums: [0, { S: "D" }, 1, { P: hex("SEGRETO-label") }] } as never));
+    doc.catalog.set(N("Dests"), doc.context.obj({ "SEGRETO-old": [second.ref, "Fit"], "TENUTO-old": [third.ref, "Fit"] } as never));
+    doc.catalog.set(N("Names"), doc.context.obj({ Dests: { Names: [PDFString.of("SEGRETO-dest"), [second.ref, "Fit"], PDFString.of("TENUTO-dest"), [third.ref, "Fit"]] } } as never));
+    const link = (o: object) => first.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, ...o }));
+    for (const w of ["SEGRETO", "TENUTO"]) {
+      link({ Dest: PDFString.of(`${w}-dest`) }), link({ Dest: `${w}-old` }), link({ A: { S: "GoTo", D: PDFString.of(`${w}-dest`) } });
+      link({ A: add(doc, { S: "GoTo", D: hex(`${w}-dest`) }) }), link({ A: { S: "URI", URI: PDFString.of("https://example.com"), Next: [{ S: "GoTo", D: PDFString.of(`${w}-dest`) }] } });
+    }
+    link({ Dest: [second.ref, "Fit"] });
+    doc.catalog.set(N("OpenAction"), doc.context.obj([second.ref, "Fit"]));
+    // Page parts of a print job, and pictures the middle page inherits from a branch of the page tree of its own.
+    const [root, parts] = [doc.context.nextRef(), doc.context.nextRef()];
+    const kids = [first, second, third].map((p, i) => add(doc, { Type: "DPart", Parent: parts, Start: p.ref, DPM: { Who: hex(i === 1 ? "SEGRETO-part" : "TENUTO-part") } }));
+    [first, second, third].forEach((p, i) => p.node.set(N("DPart"), kids[i]));
+    doc.context.assign(parts, doc.context.obj({ Type: "DPart", Parent: root, DParts: [kids] } as never));
+    doc.context.assign(root, doc.context.obj({ Type: "DPartRoot", DPartRootNode: parts } as never));
+    doc.catalog.set(N("DPartRoot"), root);
+    const pages = doc.catalog.get(N("Pages"))!;
+    const branch = add(doc, { Type: "Pages", Parent: pages, Count: 1, Kids: [second.ref], Resources: { XObject: { Im: data(doc, "SEGRETO-inherited", { Subtype: "Image" }) } } });
+    second.node.set(N("Parent"), branch), second.node.delete(N("Resources"));
+    doc.catalog.Pages().set(N("Kids"), doc.context.obj([first.ref, branch, third.ref]));
+    const tag = add(doc, { Type: "StructElem", S: "P", Pg: second.ref, K: 0, Phoneme: hex("SEGRETO-phoneme") });
+    const own = add(doc, { Type: "StructElem", S: "Link", Alt: hex("TENUTO-alt"), K: { Type: "OBJR", Obj: first.node.Annots()!.get(5) } });
+    doc.catalog.set(N("StructTreeRoot"), add(doc, { Type: "StructTreeRoot", K: [tag, own] }));
+  });
+  const [first, middle, third] = refs(src);
+  const base = await source("c", texts("Base"));
+  const jobs: [string, Source[], Work][] = [
+    ["delete", [src], work([first, third])],
+    ["added", [base, src], work([...refs(base), first, third])],
+    ["black out", [src], work([first, middle, third], { items: [redact(middle.id)] })],
+  ];
+  for (const [job, sources, w] of jobs) {
+    const out = await exportPdf(sources, w);
+    const found = await everything(out);
+    // Blacking out leaves the page in its place, so the numbering still holds and stays.
+    assert.deepEqual(secrets(found), job === "black out" ? ["SEGRETO-label"] : [], job);
+    if (job === "added") continue;
+    for (const word of ["TENUTO-titolo", "TENUTO-part", "TENUTO-alt"]) assert.ok(found.includes(word), `${word}, ${job}`);
+    const pdf = await open(out);
+    const opened: number[] = [];
+    for (const { dest } of (await (await pdf.getPage(1)).getAnnotations()) as { dest?: string | never[] }[]) {
+      const to = typeof dest === "string" ? await pdf.getDestination(dest) : dest;
+      if (to) opened.push(await pdf.getPageIndex(to[0] as never));
+    }
+    await pdf.loadingTask.destroy();
+    assert.deepEqual(opened, Array(4).fill(w.pages.length - 1), `the links that lead to a kept page still do, ${job}`);
+  }
+  // A page left out of the added file says nothing about the tags of the open one, whose pages all stay.
+  const two = await source("d", texts("Uno", "Due"));
+  assert.match(await everything(await exportPdf([src, two], work([...refs(src), refs(two)[0]]))), /SEGRETO-phoneme/);
+  const untouched = await everything(await exportPdf([src], work(refs(src))));
+  assert.ok(secrets(untouched).length > 7, "nothing goes when no page does");
 });
