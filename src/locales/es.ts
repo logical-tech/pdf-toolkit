@@ -130,7 +130,7 @@ export default {
   "Consenti di copiare il testo": "Permitir copiar el texto",
   "Consenti modifiche e commenti": "Permitir ediciones y comentarios",
   "Rimuovi dati nascosti": "Eliminar datos ocultos",
-  "Metadati, script, allegati e info sull'autore": "Metadatos, scripts, adjuntos e información del autor",
+  "Metadati, script, allegati, titolo e autore. Qui sotto puoi scriverne di nuovi": "Metadatos, scripts, adjuntos, título y autor. Abajo puedes escribir otros nuevos",
   "PDF/A per l'archiviazione": "PDF/A para archivado",
   "Formato richiesto da PA e conservazione": "Formato exigido por la administración pública y para conservación",
   "Titolo": "Título",
