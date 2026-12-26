@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/Chrome";
 import { SUFFIX, runBatch, type BatchOp } from "@/lib/batch";
-import { ghostscriptPath, requireGhostscript } from "@/lib/ghostscript";
+import { ghostscriptReady, requireGhostscript } from "@/lib/ghostscript";
 import { pickFiles, saveFiles, type OutFile } from "@/lib/io";
 import type { Compression } from "@/lib/tools";
 import { t } from "@/lib/i18n";
@@ -22,7 +22,7 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
-    if (open) ghostscriptPath().then((p) => setFull(!!p));
+    if (open) ghostscriptReady().then(setFull);
     else if (!running) setRows([]);
   }, [open]);
 
@@ -34,11 +34,11 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
   const start = async () => {
     const op: BatchOp = kind === "compress" ? { kind, level, full } : { kind };
+    setRunning(true); // before the check: a second click or Esc must find the window busy
     if (kind === "pdfa" || (kind === "compress" && full)) {
-      if (!(await requireGhostscript().then(() => true, () => false))) return;
+      if (!(await requireGhostscript().then(() => true, () => false))) return setRunning(false);
     }
     const out: OutFile[] = [];
-    setRunning(true);
     for (const [i, row] of rows.entries()) {
       patch(i, { state: "running", error: undefined });
       try {

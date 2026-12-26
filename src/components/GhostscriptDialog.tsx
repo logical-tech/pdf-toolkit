@@ -7,9 +7,9 @@ import { OptionGroup, OptionRow } from "@/components/Chrome";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { openExternal } from "@/lib/desktop";
 import {
+  canCancel,
   cancelInstall,
   ghostscriptStatus,
-  installedHere,
   installErrorText,
   installGhostscript,
   removeGhostscript,
@@ -24,7 +24,7 @@ const RELEASES = "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases
 
 function origin(s: GhostscriptStatus) {
   if (s.source === "artifex") return t("Circa {n} MB, dalle release di Artifex su GitHub", { n: Math.round(s.download_bytes / 1e6) });
-  if (s.os === "macos") return s.arch === "x86_64" ? t("Da Homebrew, che sui Mac Intel lo compila: può volerci molto tempo") : t("Circa 43 MB da Homebrew, più le librerie che mancano");
+  if (s.os === "macos") return s.builds ? t("Da Homebrew, che su questo Mac lo compila: può volerci molto tempo") : t("Circa 43 MB da Homebrew, più le librerie che mancano");
   return t("Dai pacchetti della tua distribuzione, che decide la dimensione");
 }
 
@@ -76,9 +76,8 @@ export function GhostscriptDialog() {
   const manual = status.source === "manual";
   const working = step.kind === "working";
   const progress = working ? step.progress : null;
-  const share = progress && "download" in progress ? progress.download : null;
-  // What runs as administrator cannot be stopped from here.
-  const canCancel = status.source === "homebrew" || (status.source === "artifex" && !(progress && "install" in progress));
+  const share = progress && progress !== "permission" && "download" in progress ? progress.download : null;
+  const line = progress && progress !== "permission" && "install" in progress ? progress.install : null;
   const command = status.command ?? (status.os === "macos" ? "brew install ghostscript" : null);
 
   return (
@@ -108,6 +107,7 @@ export function GhostscriptDialog() {
         </OptionGroup>
 
         <div className="grid gap-2">
+          {status.problem && <p className="text-pretty">{status.problem === "outdated" ? t("La copia installata da PDF Toolkit è di una versione precedente: questa la sostituisce.") : t("Su questo computer c'è già una copia che non si avvia: va reinstallata.")}</p>}
           <p className="text-pretty text-muted-foreground">{howTo(status)}</p>
           {command && <code className="rounded-[8px] bg-secondary px-2.5 py-2 font-mono text-[12px] select-text">{command}</code>}
         </div>
@@ -121,9 +121,9 @@ export function GhostscriptDialog() {
               />
             </div>
             <span className="text-xs text-muted-foreground tabular-nums">
-              <TextMorph>{share === null ? (status.source === "homebrew" ? t("Installazione in corso…") : t("Installazione in corso: rispondi alla richiesta del sistema")) : t("Download {n}%", { n: Math.round(share * 100) })}</TextMorph>
+              <TextMorph>{progress === "permission" ? t("Installazione in corso: rispondi alla richiesta del sistema") : share === null ? t("Installazione in corso…") : t("Download {n}%", { n: Math.round(share * 100) })}</TextMorph>
             </span>
-            {progress && "install" in progress && progress.install && <span className="truncate font-mono text-[11px] text-muted-foreground">{progress.install}</span>}
+            {line && <span className="truncate font-mono text-[11px] text-muted-foreground">{line}</span>}
           </div>
         )}
         {step.kind === "error" && (
@@ -133,7 +133,7 @@ export function GhostscriptDialog() {
         )}
 
         <DialogFooter>
-          <Button variant="ghost" className="h-9 rounded-full px-4" disabled={working && !canCancel} onClick={() => (working ? cancelInstall() : close(false))}>
+          <Button variant="ghost" className="h-9 rounded-full px-4" disabled={working && !canCancel(status.source, progress)} onClick={() => (working ? cancelInstall() : close(false))}>
             {working ? t("Annulla") : t("Non ora")}
           </Button>
           {manual && status.os === "macos" && (
@@ -168,7 +168,9 @@ export function GhostscriptRow() {
     setRemoving(false);
   };
 
-  const hint = error ?? (status?.path ? (installedHere() ? t("Versione {version}, installato da PDF Toolkit", { version: status.version ?? "?" }) : t("Versione {version}, installato fuori da PDF Toolkit", { version: status.version ?? "?" })) : t("Non installato. Serve per PDF/A e compressione completa."));
+  const version = { version: status?.version ?? "" };
+  const missing = status?.problem === "broken" ? t("Installato, ma non si avvia: va reinstallato.") : status?.problem === "outdated" ? t("Versione precedente: va aggiornato.") : t("Non installato. Serve per PDF/A e compressione completa.");
+  const hint = error ?? (!status?.path ? missing : status.ours ? t("Versione {version}, installato da PDF Toolkit", version) : t("Versione {version}, installato fuori da PDF Toolkit", version));
   return (
     <OptionRow label="Ghostscript" hint={hint}>
       {status && !status.path && (
@@ -176,7 +178,7 @@ export function GhostscriptRow() {
           {t("Installa…")}
         </Button>
       )}
-      {status?.path && installedHere() && (
+      {status?.ours && (
         <Button variant="secondary" className="h-8 rounded-full px-3" disabled={removing} onClick={remove}>
           {removing && <Loader2 className="animate-spin" />}
           {t("Rimuovi…")}

@@ -3,7 +3,7 @@ import { GlobalWorkerOptions, PermissionFlag, getDocument } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { TextMorph } from "torph/react";
 import {
   ArrowRight,
@@ -107,7 +107,7 @@ import { findRanges, type Pattern } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
-import { ghostscriptPath, requireGhostscript } from "@/lib/ghostscript";
+import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
 import { clearRecent, compressWithGhostscript, convertPdfa, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
 import { checkForUpdate, installUpdate } from "@/lib/update";
@@ -868,7 +868,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (saveOpen || task === "compress") ghostscriptPath().then((p) => setGhostscript(!!p));
+    if (saveOpen || task === "compress") ghostscriptReady().then(setGhostscript);
   }, [saveOpen, task]);
 
   // First launch shows the home tour, the first opened PDF the editor one; each runs once.
@@ -927,7 +927,13 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
-      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) e.preventDefault();
+      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
+      const closing = await stopInstallToClose((cancellable) => {
+        const title = t("Installazione di Ghostscript");
+        if (cancellable) return ask(t("L'installazione è in corso. Se chiudi ora si interrompe."), { title, kind: "warning", okLabel: t("Interrompi e chiudi"), cancelLabel: t("Annulla") });
+        return message(t("Il sistema sta installando: aspetta che finisca, poi potrai chiudere."), { title }).then(() => false);
+      });
+      if (!closing) e.preventDefault();
     });
     return () => void off.then((f) => f());
   }, []);

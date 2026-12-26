@@ -140,9 +140,7 @@ fn pdfa_args(icc: &str, icc_is_file: bool, def_ps: &Path, input: &Path, output: 
 }
 
 /// Runs Ghostscript on `bytes` in a scratch folder; `args` gets the folder, the input and the output path.
-fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Result<Vec<String>, String>) -> Result<Vec<u8>, String> {
-    let gs = ghostscript::find().ok_or("Ghostscript non è installato.")?;
-
+fn run_gs(gs: &Path, bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Result<Vec<String>, String>) -> Result<Vec<u8>, String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "pdf-toolkit-gs-{}-{}",
@@ -154,7 +152,7 @@ fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Re
     let result = (|| {
         let (input, output) = (dir.join("input.pdf"), dir.join("output.pdf"));
         std::fs::write(&input, bytes).map_err(|e| format!("Impossibile scrivere il file temporaneo: {e}"))?;
-        let out = ghostscript::command(&gs)
+        let out = ghostscript::command(gs)
             .args(args(&dir, &input, &output)?)
             .output()
             .map_err(|e| format!("Impossibile avviare Ghostscript: {e}"))?;
@@ -169,10 +167,14 @@ fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Re
     result
 }
 
+fn ghostscript() -> Result<PathBuf, String> {
+    ghostscript::find().ok_or_else(|| "Ghostscript non è installato.".into())
+}
+
 fn run_pdfa(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let gs = ghostscript::find().ok_or("Ghostscript non è installato.")?;
+    let gs = ghostscript()?;
     let (icc, icc_is_file) = icc_location(&gs);
-    run_gs(&bytes, "Conversione PDF/A", |dir, input, output| {
+    run_gs(&gs, &bytes, "Conversione PDF/A", |dir, input, output| {
         let def_ps = dir.join("PDFA_def.ps");
         std::fs::write(&def_ps, pdfa_def_ps(&icc)).map_err(|e| format!("Impossibile scrivere il file temporaneo: {e}"))?;
         Ok(pdfa_args(&icc, icc_is_file, &def_ps, input, output))
@@ -198,7 +200,7 @@ fn compress_args(strong: bool, input: &Path, output: &Path) -> Vec<String> {
 
 #[tauri::command]
 async fn compress_pdf(bytes: Vec<u8>, strong: bool) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_gs(&bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
+    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
         .await
         .map_err(|e| format!("Compressione interrotta: {e}"))?
 }
@@ -228,7 +230,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             take_opened_files,
             allow_file,
-            ghostscript::ghostscript_path,
+            ghostscript::ghostscript_ready,
             ghostscript::ghostscript_status,
             ghostscript::ghostscript_install,
             ghostscript::ghostscript_cancel,
@@ -242,6 +244,7 @@ pub fn run() {
             mcp::mcp_configure
         ])
         .setup(|app| {
+            ghostscript::init(app.path().app_local_data_dir()?);
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             // macOS delivers files through RunEvent::Opened instead of argv.
