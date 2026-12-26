@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
           - platform: windows-latest
@@ -50,7 +50,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -87,7 +87,7 @@ jobs:
       # It leaves the release first, even when the job fails or is cancelled, so it can only come back notarized.
       - name: Remove the unnotarized dmg from the release
         id: dmg
-        if: ${{ always() && matrix.platform == 'macos-latest' && steps.tauri.outputs.releaseId != '' }}
+        if: ${{ always() && matrix.platform == 'macos-26-intel' && steps.tauri.outputs.releaseId != '' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -108,13 +108,13 @@ jobs:
       - name: Check that the packages have their license files and no Ghostscript
         timeout-minutes: 10
         shell: bash
-        run: scripts/check-bundle-licenses.sh src-tauri/target/${{ matrix.platform == 'macos-latest' && format('{0}/', matrix.target) || '' }}release/bundle
+        run: scripts/check-bundle-licenses.sh src-tauri/target/${{ matrix.platform == 'macos-26-intel' && format('{0}/', matrix.target) || '' }}release/bundle
       - name: Check that the third-party lists are up to date
         if: matrix.platform == 'ubuntu-22.04'
         run: node scripts/third-party-licenses.mjs && git diff --exit-code licenses
 
       - name: Notarize the dmg and upload it
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-26-intel'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

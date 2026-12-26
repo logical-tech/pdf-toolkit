@@ -18,12 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
             bundle: src-tauri/target/aarch64-apple-darwin/release/bundle
             previous: _aarch64.dmg _aarch64.app.tar.gz
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             bundle: src-tauri/target/x86_64-apple-darwin/release/bundle
@@ -65,7 +65,7 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && matrix.target || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && matrix.target || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -82,7 +82,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: "-"
         run: pnpm tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Pack the app like the updater archive
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-26-intel'
         run: tar czf "${{ matrix.bundle }}/macos/PDF Toolkit.app.tar.gz" -C "${{ matrix.bundle }}/macos" "PDF Toolkit.app"
 
       - name: Check that the packages have their license files and no Ghostscript
@@ -104,7 +104,7 @@ jobs:
         run: node scripts/third-party-licenses.mjs && git diff --exit-code licenses
 
       - name: The signature seals the added files
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-26-intel'
         run: |
           app="${{ matrix.bundle }}/macos/PDF Toolkit.app"
           codesign --verify --deep --strict --verbose=2 "$app"

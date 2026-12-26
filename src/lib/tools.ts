@@ -13,13 +13,31 @@ const COMPRESSION: Record<Compression, { maxDim: number; quality: number }> = {
 const toBytes = async (blob: Blob | null) => new Uint8Array(await blob!.arrayBuffer());
 const canvasBlob = (c: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob | null>((r) => c.toBlob(r, type, quality));
 
-export async function pageToPng(page: PDFPageProxy, scale: number): Promise<Uint8Array> {
+// `covered`: areas, as corners in PDF points, where comments and stamps must not show. Annotations are painted after the page,
+// so they would come out on top of a black box; inside it the page is painted without them.
+export async function pageToPng(page: PDFPageProxy, scale: number, covered: [number, number][][] = []): Promise<Uint8Array> {
   const viewport = page.getViewport({ scale });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
-  // "print" intent: the display intent paces itself with requestAnimationFrame, which stalls while the window is hidden.
-  await page.render({ canvas, viewport, intent: "print" }).promise;
+  const draw = async (annotationMode?: number) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    // "print" intent: the display intent paces itself with requestAnimationFrame, which stalls while the window is hidden.
+    await page.render({ canvas, viewport, intent: "print", annotationMode }).promise;
+    return canvas;
+  };
+  const canvas = await draw();
+  if (covered.length && (await page.getAnnotations()).length) {
+    const bare = await draw(0); // AnnotationMode.DISABLE
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    for (const area of covered) {
+      area.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](...(viewport.convertToViewportPoint(x, y) as [number, number])));
+      ctx.closePath();
+    }
+    ctx.clip();
+    ctx.drawImage(bare, 0, 0);
+  }
   return toBytes(await canvasBlob(canvas, "image/png"));
 }
 

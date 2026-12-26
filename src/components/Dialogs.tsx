@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,6 +29,13 @@ export function SaveDialog({
 }) {
   const set = (patch: Partial<ExportOptions>) => onOptions({ ...options, ...patch });
   const [protect, setProtect] = useState(!!options.password);
+  // Title and author would go straight back into the cleaned file, so they are emptied in plain sight; turning the switch off
+  // brings back what was there, unless something else was typed.
+  const before = useRef({ title: "", author: "" });
+  const setSanitize = (sanitize: boolean) => {
+    if (sanitize) before.current = { title: options.title, author: options.author };
+    set({ sanitize, title: sanitize ? "" : options.title || before.current.title, author: sanitize ? "" : options.author || before.current.author });
+  };
   useEffect(() => {
     if (open) setProtect(!!options.password);
   }, [open]);
@@ -112,8 +119,8 @@ export function SaveDialog({
           </OptionGroup>
 
           <OptionGroup>
-            <OptionRow label={t("Rimuovi dati nascosti")} hint={t("Metadati, script, allegati e info sull'autore")} htmlFor="sanitize">
-              <Switch id="sanitize" checked={options.sanitize} onCheckedChange={(v) => set({ sanitize: v })} />
+            <OptionRow label={t("Rimuovi dati nascosti")} hint={t("Metadati, script, allegati, titolo e autore. Qui sotto puoi scriverne di nuovi")} htmlFor="sanitize">
+              <Switch id="sanitize" checked={options.sanitize} onCheckedChange={setSanitize} />
             </OptionRow>
             <OptionRow label={t("PDF/A per l'archiviazione")} hint={ghostscript ? t("Formato richiesto da PA e conservazione") : t("Usa Ghostscript, un programma separato: potrai installarlo quando salvi")} htmlFor="pdfa">
               <Switch id="pdfa" checked={options.pdfa} onCheckedChange={(v) => set({ pdfa: v })} />
