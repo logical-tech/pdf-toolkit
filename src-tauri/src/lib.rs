@@ -293,12 +293,13 @@ mod tests {
     #[test]
     fn builds_ghostscript_command_line() {
         let dir = Path::new("/tmp/job");
+        let [def, input, output] = ["PDFA_def.ps", "input.pdf", "output.pdf"].map(|f| dir.join(f));
         let args = pdfa_args(
             "/opt/homebrew/share/ghostscript/10.04.0/iccprofiles/srgb.icc",
             true,
-            &dir.join("PDFA_def.ps"),
-            &dir.join("input.pdf"),
-            &dir.join("output.pdf"),
+            &def,
+            &input,
+            &output,
         );
         assert_eq!(
             args,
@@ -311,9 +312,9 @@ mod tests {
                 "-dPDFACompatibilityPolicy=1",
                 "-sColorConversionStrategy=RGB",
                 "--permit-file-read=/opt/homebrew/share/ghostscript/10.04.0/iccprofiles/srgb.icc",
-                "-sOutputFile=/tmp/job/output.pdf",
-                "/tmp/job/PDFA_def.ps",
-                "/tmp/job/input.pdf",
+                &format!("-sOutputFile={}", output.display()),
+                &def.display().to_string(),
+                &input.display().to_string(),
             ]
         );
     }

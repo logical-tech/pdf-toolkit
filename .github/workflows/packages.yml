@@ -129,7 +129,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/tests
         run: |
           cargo test --lib --manifest-path src-tauri/Cargo.toml
-          cp "$(find "$CARGO_TARGET_DIR/debug/deps" -maxdepth 1 -type f -name 'pdf_toolkit_lib-*' \( -name '*.exe' -o ! -name '*.*' \) | head -1)" ./gs-test.exe
+          cp "$(cargo test --lib --no-run --message-format=json --manifest-path src-tauri/Cargo.toml | jq -r 'select(.executable).executable' | tr -d '\r')" ./gs-test.exe
       - name: Remove the Visual C++ runtime and any Ghostscript
         timeout-minutes: 10
         run: |
