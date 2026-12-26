@@ -104,7 +104,7 @@ import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
-import { type Pattern, redactionsFor } from "@/lib/redact";
+import { joinWords, type Pattern, redactionsFor } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
@@ -206,6 +206,7 @@ export default function App() {
   const [task, setTask] = useState<Task | null>(null);
   const [search, setSearch] = useState<{ query: string; index: number } | null>(null);
   const [hits, setHits] = useState<{ page: string; k: number }[]>([]);
+  const [unread, setUnread] = useState<string[]>([]); // pages without any text to search
   const [textSel, setTextSel] = useState<{ rects: { page: string; x: number; y: number; w: number; h: number }[]; left: number; top: number; text: string } | null>(null);
   const [compare, setCompare] = useState<Source | null>(null);
   const [recent, setRecent] = useState<Recent[]>(loadRecent);
@@ -841,22 +842,26 @@ export default function App() {
   // Search: count matches page by page from the text content, so the counter and the highlights agree.
   const textCache = useRef(new Map<unknown, string[]>());
   useEffect(() => {
-    if (!doc || !search?.query) return setHits([]);
+    if (!doc || !search?.query) return setHits([]), setUnread([]);
     let alive = true;
     const t = setTimeout(async () => {
       const out: { page: string; k: number }[] = [];
+      const silent: string[] = [];
       for (const ref of work.pages) {
         const page = pageProxy(doc.sources, ref);
         if (!textCache.current.has(page)) textCache.current.set(page, (await page.getTextContent()).items.map((i) => ("str" in i ? i.str : "")));
-        findInItems(textCache.current.get(page)!, search.query).forEach((_, k) => out.push({ page: ref.id, k }));
+        const own = textCache.current.get(page)!;
+        const read = joinWords(work.ocr[ref.id] ?? []).text;
+        [...findInItems(own, search.query), ...findInItems([read], search.query)].forEach((_, k) => out.push({ page: ref.id, k }));
+        if (!work.ocr[ref.id] && !own.some((s) => s.trim())) silent.push(ref.id);
       }
-      if (alive) setHits(out);
+      if (alive) (setHits(out), setUnread(silent));
     }, 150);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [doc, work.pages, search?.query]);
+  }, [doc, work.pages, work.ocr, search?.query]);
   const hit = search && hits.length ? hits[Math.min(search.index, hits.length - 1)] : null;
   useEffect(() => {
     if (hit) scrollToPage(hit.page);
@@ -1120,6 +1125,7 @@ export default function App() {
                         tool={tool}
                         selectedId={selectedId}
                         editingId={editingId}
+                        words={work.ocr[ref.id]}
                         query={search?.query ?? ""}
                         activeMatch={hit?.page === ref.id ? hit.k : null}
                         nextFieldName={nextFieldName}
@@ -1437,7 +1443,7 @@ export default function App() {
 
         {!inWriter && doc && view === "editor" && search && (
           <div className="pointer-events-none absolute top-[60px] inset-x-0 flex justify-center">
-            <SearchBar query={search.query} onQuery={(query) => setSearch({ query, index: 0 })} total={hits.length} index={Math.min(search.index, Math.max(0, hits.length - 1))} onStep={stepSearch} onClose={() => setSearch(null)} />
+            <SearchBar query={search.query} onQuery={(query) => setSearch({ query, index: 0 })} total={hits.length} index={Math.min(search.index, Math.max(0, hits.length - 1))} onStep={stepSearch} onClose={() => setSearch(null)} busy={busy} onRead={!hits.length && unread.length ? () => void recognise(unread) : undefined} />
           </div>
         )}
 
@@ -1576,7 +1582,8 @@ export default function App() {
             <p className="float-surface max-w-[80%] truncate rounded-full px-4 py-2 text-[13px] font-medium">{adding ? t("Rilascia per aggiungere le pagine in fondo a «{name}»", { name: doc.name }) : t("Rilascia per aprire")}</p>
           </div>
         )}
-        <Toaster position="top-center" offset={60} />
+        {/* Out of the way of the search bar and of the match it shows. */}
+        <Toaster position={search ? "bottom-center" : "top-center"} offset={search ? 72 : 60} />
       </div>
     </TooltipProvider>
   );

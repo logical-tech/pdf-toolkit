@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TextLayer, type PageViewport, type PDFPageProxy } from "pdfjs-dist";
 import { MessageSquareText } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { OcrWords } from "@/lib/document";
+import { joinWords } from "@/lib/redact";
 import { t } from "@/lib/i18n";
 
 // Occurrences of `query` in a page's text items, in reading order; shared with the search counter so indexes line up.
@@ -16,11 +18,12 @@ export function findInItems(items: string[], query: string): { item: number; sta
   return out;
 }
 
-type Props = { page: PDFPageProxy; viewport: PageViewport; selectable: boolean; query: string; active: number | null };
+type Props = { page: PDFPageProxy; viewport: PageViewport; words?: OcrWords; selectable: boolean; query: string; active: number | null };
 
 // pdf.js text layer: invisible, selectable text over the canvas, plus search highlights.
-export function PageText({ page, viewport, selectable, query, active }: Props) {
+export function PageText({ page, viewport, words, selectable, query, active }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const marksRef = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<{ divs: HTMLElement[]; strs: string[] } | null>(null);
   const [marks, setMarks] = useState<{ x: number; y: number; w: number; h: number; active: boolean }[]>([]);
 
@@ -40,28 +43,33 @@ export function PageText({ page, viewport, selectable, query, active }: Props) {
     const box = ref.current!.getBoundingClientRect();
     const found = findInItems(layer.strs, query);
     const next: typeof marks = [];
-    let activeEl: { top: number } | null = null;
     found.forEach((f, k) => {
       const node = layer.divs[f.item]?.firstChild;
       if (!node) return;
       const range = document.createRange();
       range.setStart(node, Math.min(f.start, node.textContent!.length));
       range.setEnd(node, Math.min(f.start + query.length, node.textContent!.length));
-      for (const r of range.getClientRects()) {
-        next.push({ x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height, active: k === active });
-        if (k === active) activeEl = { top: r.top };
-      }
+      for (const r of range.getClientRects()) next.push({ x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height, active: k === active });
+    });
+    // Text just read by OCR is not in the file yet: its matches come after the file's own.
+    const read = joinWords(words ?? []);
+    const { scale } = viewport;
+    findInItems([read.text], query).forEach((f, i) => {
+      for (const b of read.boxes(f.start, f.start + query.length)) next.push({ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, active: found.length + i === active });
     });
     setMarks(next);
-    if (activeEl) layer.divs[found[active!].item]?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [layer, query, active]);
+  }, [layer, words, query, active]);
+  useEffect(() => {
+    if (active !== null) marksRef.current!.querySelector("[data-active]")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [marks]);
 
   return (
     <>
-      <div aria-hidden className="pointer-events-none absolute inset-0">
+      <div ref={marksRef} aria-hidden className="pointer-events-none absolute inset-0">
         {marks.map((m, i) => (
           <span
             key={i}
+            data-active={m.active || undefined}
             className={m.active ? "absolute rounded-[2px] bg-[oklch(0.75_0.18_60/0.55)] outline-2 outline-[oklch(0.65_0.2_50)]" : "absolute rounded-[2px] bg-[oklch(0.9_0.17_100/0.6)] mix-blend-multiply"}
             style={{ left: m.x, top: m.y, width: m.w, height: m.h }}
           />

@@ -251,6 +251,7 @@ export default {
   "Rotazione in gradi": "Drehung in Grad",
   "Elimina": "Löschen",
   "Cerca nel documento": "Im Dokument suchen",
+  "Alcune pagine sono immagini: per cercarci dentro va prima riconosciuto il testo.": "Einige Seiten sind Bilder: Um darin zu suchen, muss der Text zuerst erkannt werden.",
   "Precedente": "Zurück",
   "Successivo": "Weiter",
   "Controllo in corso…": "Prüfung läuft…",

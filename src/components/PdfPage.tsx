@@ -17,6 +17,7 @@ import {
   type RectStyle,
   type ShapeKind,
   type TextItem,
+  type OcrWords,
 } from "@/lib/document";
 import { PageCanvas } from "@/components/PageCanvas";
 import { PageAnnotations, PageText } from "@/components/PageText";
@@ -47,6 +48,7 @@ type Props = {
   tool: Tool;
   selectedId: string | null;
   editingId: string | null;
+  words?: OcrWords;
   query: string;
   activeMatch: number | null;
   nextFieldName: () => string;
@@ -62,7 +64,7 @@ type Props = {
 const SHAPE_SIZE: Record<Exclude<ShapeKind, "ink">, [number, number]> = { line: [120, 12], arrow: [120, 16], rect: [120, 80], ellipse: [120, 80] };
 
 export function PdfPage(props: Props) {
-  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
+  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, words, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
   const vp = viewportOf(page, pageRef, scale);
   const crop = cropOf(pageRef);
   const selected = items.find((it) => it.id === selectedId);
@@ -134,7 +136,7 @@ export function PdfPage(props: Props) {
         >
           {/* Only the base PDF has live inputs; other pages keep their widgets drawn in the bitmap. */}
           {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
-          <PageText page={page} viewport={vp} selectable={tool.kind === "select"} query={query} active={activeMatch} />
+          <PageText page={page} viewport={vp} words={words} selectable={tool.kind === "select"} query={query} active={activeMatch} />
           <PageAnnotations page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
           {fields.map((f, i) => (
             <FieldInput key={i} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />

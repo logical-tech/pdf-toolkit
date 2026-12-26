@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findRanges } from "./redact.ts";
+import { findRanges, joinWords } from "./redact.ts";
 
 const found = (text: string, query: string, ...p: Parameters<typeof findRanges>[2]) => findRanges(text, query, p).map(([a, b]) => text.slice(a, b));
 
@@ -20,4 +20,16 @@ test("free text matches any case and is not a regex", () => {
 
 test("ordinary words are not taken for an IBAN or a fiscal code", () => {
   assert.deepEqual(found("Il contratto è valido dal 2024 per ARTICOLO DODICESIMO", "", "iban", "cf"), []);
+});
+
+test("words read by OCR are matched together, with one box per line", () => {
+  const word = (text: string, x: number, y: number) => ({ text, x, y, w: text.length * 10, h: 12 });
+  const { text, boxes } = joinWords([word("Sig.ra", 0, 0), word("Anna", 70, 1), word("Verdi", 120, 0), word("Anna", 180, 0), word("Verdi", 0, 20)]);
+  const [first, second] = findRanges(text, "anna verdi", []);
+  assert.deepEqual(boxes(...first), [{ x: 70, y: 0, w: 100, h: 13 }]);
+  assert.deepEqual(boxes(...second), [
+    { x: 180, y: 0, w: 40, h: 12 },
+    { x: 0, y: 20, w: 50, h: 12 },
+  ]);
+  assert.deepEqual(joinWords([]).boxes(0, 5), []);
 });

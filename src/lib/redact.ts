@@ -1,4 +1,4 @@
-import { pageProxy, viewportOf, type Item, type Source, type Work } from "@/lib/document";
+import { pageProxy, viewportOf, type Item, type OcrWords, type Source, type Work } from "@/lib/document";
 import { t } from "./i18n.ts";
 
 export type Pattern = "cf" | "piva" | "iban" | "email" | "phone";
@@ -20,6 +20,27 @@ export function findRanges(text: string, query: string, patterns: Pattern[]): [n
   const out: [number, number][] = [];
   for (const re of res) for (const m of text.matchAll(new RegExp(re.source, re.flags))) out.push([m.index, m.index + m[0].length]);
   return out;
+}
+
+// The words OCR read on a page as one text, and the boxes that cover a stretch of it: one for each line it runs over.
+export function joinWords(words: OcrWords) {
+  const boxes = (from: number, to: number) => {
+    const out: { x: number; y: number; w: number; h: number }[] = [];
+    let at = 0;
+    for (const w of words) {
+      const [a, b] = [Math.max(from - at, 0), Math.min(to - at, w.text.length)];
+      at += w.text.length + 1;
+      if (b <= a) continue;
+      const [x, right] = [w.x + (w.w * a) / w.text.length, w.x + (w.w * b) / w.text.length];
+      const last = out.at(-1);
+      if (last && x > last.x && Math.abs(w.y + w.h / 2 - last.y - last.h / 2) < last.h / 2) {
+        const [top, bottom] = [Math.min(last.y, w.y), Math.max(last.y + last.h, w.y + w.h)];
+        Object.assign(last, { y: top, w: right - last.x, h: bottom - top });
+      } else out.push({ x, y: w.y, w: right - x, h: w.h });
+    }
+    return out;
+  };
+  return { text: words.map((w) => w.text).join(" "), boxes };
 }
 
 // Black boxes over every match, in the text layer and in the words read by OCR.
@@ -48,9 +69,8 @@ export async function redactionsFor(sources: Source[], work: Work, query: string
         made.push(box(ref.id, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
       }
     }
-    for (const w of work.ocr[ref.id] ?? []) {
-      for (const [from, to] of findRanges(w.text, query, patterns)) made.push(box(ref.id, w.x + (w.w * from) / w.text.length, w.y, (w.w * (to - from)) / w.text.length, w.h));
-    }
+    const read = joinWords(work.ocr[ref.id] ?? []);
+    for (const [from, to] of findRanges(read.text, query, patterns)) for (const b of read.boxes(from, to)) made.push(box(ref.id, b.x, b.y, b.w, b.h));
   }
   return made;
 }
