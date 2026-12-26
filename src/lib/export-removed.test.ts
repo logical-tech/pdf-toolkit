@@ -589,3 +589,70 @@ test("cleaning the file empties photos, signatures and attached files, and leave
   assert.equal(photos.length, 3);
   for (const p of photos) assert.deepEqual(p, Buffer.concat([plain.subarray(0, 2), profile, adobe, plain.subarray(2)]));
 });
+
+test("values of an unexpected kind do not stop a save", async () => {
+  const actions: [string, object | null][] = [
+    ["a name", { S: "GoTo", D: PDFString.of("TENUTO-dest") }], ["a name of a removed page", { S: "GoTo", D: PDFString.of("SEGRETO-dest") }], ["an unknown name", { S: "GoTo", D: "SEGRETO-other" }],
+    ["another file", { S: "GoToR", F: PDFString.of("altro.pdf"), D: PDFString.of("capitolo") }], ["no destination", { S: "GoTo" }], ["null", { S: "GoTo", D: null }], ["a number", { S: "GoTo", D: 3 }], ["nothing", null],
+  ];
+  for (const [name, action] of actions) {
+    const src = await source("a", async (doc) => {
+      await crowded(doc);
+      doc.catalog.set(N("OpenAction"), doc.context.obj(action as never));
+      doc.getPages()[0].node.Annots()!.push(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, A: action ?? {} }));
+      const item = add(doc, { Title: hex("Altro"), A: action ?? {}, Count: "due", Parent: doc.catalog.get(N("Outlines"))! });
+      (doc.context.lookup(doc.catalog.get(N("Outlines"))!) as never as { set(k: PDFName, v: unknown): void }).set(N("First"), item);
+    });
+    const all = refs(src);
+    for (const [job, w] of [["delete", work([all[0], all[2]])], ["extract", work([all[2]])], ["black out", work(all, { items: [redact(all[1].id)] })]] as const) {
+      const found = await everything(await exportPdf([src], w));
+      assert.deepEqual(secrets(found), [], `${job}, ${name}`);
+      if (name === "another file" && job !== "extract") assert.ok(found.includes("capitolo"), "links to other files stay");
+      if (name === "a name" && job !== "extract") assert.ok(found.includes("TENUTO"));
+    }
+  }
+});
+
+test("damaged trees and very deep ones do not stop a save", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due")(doc);
+    const [first, second] = doc.getPages();
+    const names = doc.context.nextRef();
+    doc.context.assign(names, doc.context.obj({ Names: [PDFString.of("SEGRETO-dest"), [second.ref, "Fit"]], Kids: [names] } as never));
+    doc.catalog.set(N("Names"), doc.context.obj({ Dests: names }));
+    const order = doc.context.nextRef();
+    doc.context.assign(order, doc.context.obj([order]));
+    doc.catalog.set(N("OCProperties"), doc.context.obj({ OCGs: [], D: { Order: order, ON: order } } as never));
+    let tag = add(doc, { Type: "StructElem", S: "P", Pg: second.ref, K: 0, Alt: hex("SEGRETO-deep") });
+    for (let i = 0; i < 20000; i++) tag = add(doc, { Type: "StructElem", S: "Div", K: tag, ...(i === 19999 && { T: hex("SEGRETO-title") }) });
+    doc.catalog.set(N("StructTreeRoot"), add(doc, { Type: "StructTreeRoot", K: [tag, add(doc, { Type: "StructElem", S: "P", Pg: first.ref, K: 0, Alt: hex("TENUTO-alt") })] }));
+  });
+  const found = await everything(await exportPdf([src], work([refs(src)[0]])));
+  assert.deepEqual(secrets(found), []);
+  assert.match(found, /TENUTO-alt/);
+});
+
+test("bookmarks that open a tag, or nothing that can be found, are told apart", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due", "Tre")(doc);
+    const [first, second] = doc.getPages();
+    const tag = (page: typeof first) => add(doc, { Type: "StructElem", S: "Sect", K: [add(doc, { Type: "StructElem", S: "H1", Pg: page.ref, K: 0 })] });
+    const [root, a, b] = [doc.context.nextRef(), tag(first), tag(second)];
+    doc.catalog.set(N("StructTreeRoot"), add(doc, { Type: "StructTreeRoot", K: [a, b] }));
+    const items: object[] = [
+      { Title: hex("TENUTO tag"), SE: a }, { Title: hex("SEGRETO tag"), SE: b }, { Title: hex("TENUTO azione"), A: { S: "GoTo", SD: [a, "Fit"] } }, { Title: hex("SEGRETO azione"), A: { S: "GoTo", SD: [b, "Fit"] } },
+      { Title: hex("SEGRETO nome"), Dest: PDFString.of("SEGRETO-perso") }, { Title: hex("SEGRETO rotto"), Dest: [null, "Fit"] }, { Title: hex("TENUTO web"), A: { S: "URI", URI: PDFString.of("https://example.com") } },
+    ];
+    const at = items.map(() => doc.context.nextRef());
+    items.forEach((o, i) => doc.context.assign(at[i], doc.context.obj({ ...o, Parent: root, ...(at[i + 1] && { Next: at[i + 1] }), ...(i && { Prev: at[i - 1] }) } as never)));
+    doc.context.assign(root, doc.context.obj({ Type: "Outlines", First: at[0], Last: at[at.length - 1], Count: items.length } as never));
+    doc.catalog.set(N("Outlines"), root);
+  });
+  const [first, , last] = refs(src);
+  const out = await exportPdf([src], work([first, last]));
+  assert.deepEqual(secrets(await everything(out)), []);
+  const titles = async (bytes: Uint8Array) => ((await (await open(bytes)).getOutline()) ?? []).map((n) => n.title);
+  assert.deepEqual(await titles(out), ["TENUTO tag", "TENUTO azione", "TENUTO web"]);
+  const two = await source("d", texts("Uno", "Due"));
+  assert.equal((await titles(await exportPdf([src, two], work([...refs(src), refs(two)[0]])))).length, 7, "all stay when no page of the file goes");
+});
