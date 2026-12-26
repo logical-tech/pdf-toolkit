@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { extractP7m } from "./p7m.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "p7m-"));
-after(() => rmSync(dir, { recursive: true }));
+process.on("exit", () => rmSync(dir, { recursive: true })); // unlike after(), it also runs when the setup below fails
 const f = (name: string) => join(dir, name);
 const openssl = (...args: string[]) => {
   const r = spawnSync("openssl", args, { encoding: "utf8" });
