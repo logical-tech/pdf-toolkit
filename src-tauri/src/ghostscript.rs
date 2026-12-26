@@ -128,11 +128,12 @@ fn own_dir() -> PathBuf {
     data_dir().join("ghostscript")
 }
 
-/// Real path and creation time of a program: a copy that replaces it has another time.
+/// Real path, times and size of a program: they change when another copy replaces it. The creation time is not enough,
+/// because Windows gives it back to a file created again within 15 seconds.
 fn identity(gs: &Path) -> Option<String> {
     let real = std::fs::canonicalize(gs).ok()?;
-    let created = real.metadata().ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(format!("{}\n{}", created.as_nanos(), real.display()))
+    let file = real.metadata().ok()?;
+    Some(format!("{:?} {:?} {}\n{}", file.created().ok()?, file.modified().ok()?, file.len(), real.display()))
 }
 
 fn record() -> PathBuf {
