@@ -179,6 +179,8 @@ export default function App() {
   const history = useHistory<Work>(EMPTY_WORK);
   const work = history.state;
   const setWork = history.set;
+  const workRef = useRef(work);
+  workRef.current = work;
   const [savedWork, setSavedWork] = useState<Work>(EMPTY_WORK);
   const [view, setView] = useState<View>("editor");
   const [options, setOptions] = useState<ExportOptions>(DEFAULT_OPTIONS);
@@ -220,8 +222,14 @@ export default function App() {
 
   const askPassword = (name: string) => new Promise<string | null>((resolve) => setPwRequest({ name, resolve }));
 
-  const confirmDiscard = async (unsaved = dirty) => {
-    if (!unsaved) return true;
+  // A text box keeps what is being typed until it loses the focus: take it in before saving, or asking about unsaved changes.
+  const commitTyping = async () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    await new Promise((r) => setTimeout(r)); // React has rendered it by then
+  };
+  const confirmDiscard = async (unsaved?: boolean) => {
+    await commitTyping();
+    if (!(unsaved ?? (!!doc && workRef.current !== savedWork))) return true;
     const message = t("Le modifiche non salvate andranno perse. Continuare?");
     return isTauri() ? ask(message, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(message);
   };
@@ -364,14 +372,14 @@ export default function App() {
 
   // Every output goes through exportPdf so edits, stamps and options are applied the same way.
   const busyRef = useRef(false);
-  const run = async (label: string, job: (d: Doc) => Promise<boolean>) => {
+  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
     if (!doc || busyRef.current) return;
     busyRef.current = true;
-    (document.activeElement as HTMLElement | null)?.blur(); // commit any text being edited
     setBusy(true);
     try {
-      if (await job(doc)) toast.success(label);
+      await commitTyping();
+      if (await job(doc, workRef.current)) toast.success(label);
     } catch (e) {
       toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
     } finally {
@@ -379,39 +387,41 @@ export default function App() {
       setBusy(false);
     }
   };
-  const build = (d: Doc, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
-    exportPdf(d.sources, { ...work, pages, bookmarks: work.bookmarks, items: [...work.items, ...expandStamps(work.stamps, pages, d.sources, d.name)] }, opts);
+  const build = (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
+    exportPdf(d.sources, { ...w, pages, items: [...w.items, ...expandStamps(w.stamps, pages, d.sources, d.name)] }, opts);
+  const buildAll = async (d: Doc, w: Work, opts: Partial<ExportOptions>) => {
+    const bytes = await build(d, w, w.pages, opts);
+    return opts.pdfa ? convertPdfa(bytes) : bytes;
+  };
   const refsById = (ids: string[]) => work.pages.filter((p) => ids.includes(p.id));
 
-  const flashSaved = () => {
+  const flashSaved = (w: Work) => {
     setSaved(true);
-    setSavedWork(work);
+    setSavedWork(w);
     setTimeout(() => setSaved(false), 2000);
   };
   // "Salva" rewrites the open file as it is, keeping its open password; the export options belong to "Salva come".
+  const overwrite = async (path: string, d: Doc, w: Work) => {
+    await overwritePdf(path, await buildAll(d, w, d.protection));
+    flashSaved(w);
+    return true;
+  };
   const save = () => {
-    if (!doc?.path) return setSaveOpen(true);
-    const path = doc.path;
-    run(t("PDF salvato"), async (d) => {
-      let bytes = await build(d, work.pages, d.protection);
-      if (d.protection.pdfa) bytes = await convertPdfa(bytes);
-      await overwritePdf(path, bytes);
-      flashSaved();
-      return true;
-    });
+    const path = doc?.path;
+    if (!path) return setSaveOpen(true);
+    run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
   };
   const saveAs = () =>
-    run(t("PDF salvato"), async (d) => {
-      let bytes = await build(d, work.pages, options.pdfa ? { ...options, password: "", restrict: null } : options);
-      if (options.pdfa) bytes = await convertPdfa(bytes);
-      const out = await savePdfAs(d.path ? d.name : t("{name}-modificato.pdf", { name: baseName }), bytes);
+    run(t("PDF salvato"), async (d, w) => {
+      // PDF/A allows no protection.
+      const opts = options.pdfa ? { ...options, password: "", restrict: null } : options;
+      const out = await savePdfAs(d.path ? d.name : t("{name}-modificato.pdf", { name: baseName }), await buildAll(d, w, opts));
       if (!out) return false;
       if (out.path) {
-        const protection = options.pdfa ? { password: "", restrict: null, pdfa: true } : { password: options.password, restrict: options.restrict, pdfa: false };
-        setDoc((cur) => cur && { ...cur, name: out.name, path: out.path, protection });
+        setDoc((cur) => cur && { ...cur, name: out.name, path: out.path, protection: { password: opts.password, restrict: opts.restrict, pdfa: opts.pdfa } });
         setRecent(pushRecent(out.path));
       }
-      flashSaved();
+      flashSaved(w);
       return true;
     });
   // The writer's file is saved as it is in state (kept current by onChange), so edits made during the write stay dirty.
@@ -436,18 +446,18 @@ export default function App() {
     const out = await savePdfAs(name, bytes).catch((e) => (toast.error(String(e)), null));
     if (out) toast.success(t("PDF esportato"), { action: { label: t("Apri per firmare"), onClick: () => void openPdfBytes(out.name, bytes, out.path || undefined) } });
   };
-  const print = () => run(t("Inviato alla stampa"), async (d) => (await printPdf(await build(d, work.pages, { ...options, password: "", restrict: null, pdfa: false })), true));
-  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, refsById(ids)))));
+  const print = () => run(t("Inviato alla stampa"), async (d, w) => (await printPdf(await build(d, w, w.pages, { ...options, password: "", restrict: null })), true));
+  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)))));
   const split = (groups: number[][]) =>
-    run(t("Creati {n} file", { n: groups.length }), async (d) => {
+    run(t("Creati {n} file", { n: groups.length }), async (d, w) => {
       const files = [];
-      for (const [i, g] of groups.entries()) files.push({ name: `${baseName}-${i + 1}.pdf`, bytes: await build(d, g.map((n) => work.pages[n - 1])) });
+      for (const [i, g] of groups.entries()) files.push({ name: `${baseName}-${i + 1}.pdf`, bytes: await build(d, w, g.map((n) => w.pages[n - 1])) });
       return saveFiles(files);
     });
   const exportImages = (ids: string[]) =>
-    run(t("Immagini salvate"), async (d) => {
+    run(t("Immagini salvate"), async (d, w) => {
       const refs = refsById(ids);
-      const pdf = await getDocument({ data: await build(d, refs, { ...options, password: "", restrict: null }) }).promise;
+      const pdf = await getDocument({ data: await build(d, w, refs, { ...options, password: "", restrict: null }) }).promise;
       const files = [];
       for (const [i, ref] of refs.entries()) files.push({ name: `${baseName}-p${work.pages.indexOf(ref) + 1}.png`, bytes: await pageToPng(await pdf.getPage(i + 1), 2) });
       await pdf.loadingTask.destroy();
@@ -649,8 +659,8 @@ export default function App() {
   };
   const compressAndSave = async (level: Compression, full: boolean) => {
     let size: number | null = null;
-    await run(t("PDF compresso salvato"), async (d) => {
-      let bytes = await build(d, work.pages, { ...options, compress: level });
+    await run(t("PDF compresso salvato"), async (d, w) => {
+      let bytes = await build(d, w, w.pages, { ...options, compress: level });
       // Ghostscript also shrinks fonts and non-JPEG images; it cannot keep a password, so protected output skips it.
       if (full && !options.password && !options.restrict) {
         await requireGhostscript();
@@ -673,7 +683,7 @@ export default function App() {
     update: (f, group) => setWork(f, group),
     addSource: (s) => setDoc((d) => d && { ...d, sources: [...d.sources, s] }),
     loadBytes: async (name, bytes) => (await loadSource(name, bytes, async () => null))!,
-    build: (pages) => build(doc!, pages, { ...options, password: "", restrict: null, pdfa: false, layout: "original" }),
+    build: (pages) => build(doc!, work, pages, { ...options, password: "", restrict: null, layout: "original" }),
     open: async (path) => {
       try {
         return await openFile(await readPath(path));
@@ -687,10 +697,7 @@ export default function App() {
         setSaveOpen(true);
         return "Il documento non ha ancora un file: ho aperto la finestra Salva come, l'utente sceglie dove salvarlo.";
       }
-      let bytes = await build(doc, work.pages, doc.protection);
-      if (doc.protection.pdfa) bytes = await convertPdfa(bytes);
-      await overwritePdf(doc.path, bytes);
-      flashSaved();
+      await overwrite(doc.path, doc, work);
       return `Salvato in ${doc.path}.`;
     },
     saveAs: async () => {
@@ -915,6 +922,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
+      await commitTyping();
       if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
       const closing = await stopInstallToClose((cancellable) => {
         const title = t("Installazione di Ghostscript");
