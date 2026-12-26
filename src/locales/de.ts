@@ -516,6 +516,7 @@ export default {
   "Comprimi PDF": "PDF komprimieren",
   "Unisci PDF": "PDFs zusammenführen",
   "Rendi ricercabile": "Durchsuchbar machen",
+  "Rendi ricercabile (OCR)": "Durchsuchbar machen (OCR)",
   "Salva PDF…": "PDF sichern …",
   "Torna all'editor completo": "Zurück zum vollständigen Editor",
   "Scegli una firma, poi clicca sulla pagina dove vuoi metterla.": "Wähle eine Unterschrift und klicke dann auf die Stelle auf der Seite.",

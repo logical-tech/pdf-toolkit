@@ -989,13 +989,14 @@ export default function App() {
     togglePanel: () => doc && setPanelOpen((o) => !o),
     toggleStamps: () => doc && (setTask(null), setStampsOpen((o) => !o)),
     task: (k) => void startTask(k),
+    tool: (key) => (setView("editor"), tools.find((x) => x.key === key)!.pick()),
     settings: () => setSettingsOpen(true),
     signatures: () => setSigsOpen(true),
     batch: () => setBatchOpen(true),
     tour: startTour,
   };
   useEffect(() => {
-    installMenu(() => actions.current, { hasDoc: !!doc && !inWriter, canSave: inWriter ? !!writer?.file : !!doc, recent }).catch(() => {});
+    installMenu(() => actions.current, { hasDoc: !!doc && !inWriter, canSave: inWriter ? !!writer?.file : !!doc, recent, tools }).catch(() => {});
   }, [!!doc, inWriter, !!writer?.file, recent]);
   useEffect(() => onOpenedFiles((paths) => actions.current.openRecent(paths[0])), []);
   // Closing the window with unsaved changes asks first.

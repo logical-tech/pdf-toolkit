@@ -516,6 +516,7 @@ export default {
   "Comprimi PDF": "Compress PDF",
   "Unisci PDF": "Merge PDFs",
   "Rendi ricercabile": "Make Searchable",
+  "Rendi ricercabile (OCR)": "Make Searchable (OCR)",
   "Salva PDF…": "Save PDF…",
   "Torna all'editor completo": "Back to the full editor",
   "Scegli una firma, poi clicca sulla pagina dove vuoi metterla.": "Pick a signature, then click on the page where you want it.",
