@@ -287,7 +287,8 @@ export default function App() {
         const s = await loadSource(f.name, f.bytes, () => askPassword(f.name));
         if (s) out.push(s);
       } catch (e) {
-        toast.error(t("Impossibile aprire {name}: {error}", { name: raw.name, error: (e as Error).message }));
+        const { name, message } = e as Error;
+        toast.error(t("Impossibile aprire {name}: {error}", { name: raw.name, error: name === "InvalidPDFException" ? t("il file è danneggiato o non è un PDF") : message }));
       }
     }
     if (images.length) out.push((await loadSource(t("Immagini.pdf"), await imagesToPdf(images), async () => null))!);
@@ -321,12 +322,31 @@ export default function App() {
     toast.success(t("{n} pagine aggiunte", { n: srcs.reduce((n, s) => n + s.pages.length, 0) }));
   };
 
+  const adding = !!doc && !inWriter;
   const ingest = async (files: File[]) => {
     const lptk = files.find((f) => /\.lptk$/i.test(f.name));
     if (lptk) return void openFile({ name: lptk.name, bytes: new Uint8Array(await lptk.arrayBuffer()) }).catch((e) => toast.error((e as Error).message));
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    const other = files.find((f) => !isPdf(f) && !images.includes(f));
+    if (other) toast.error(t("«{name}» non è un tipo di file che PDF Toolkit apre: usa PDF, P7M, fatture XML, immagini o documenti .lptk.", { name: other.name }));
+    if (other && files.length === 1) return;
+    // Pages join the PDF on screen; dropped anywhere else, the file opens on its own.
+    if (!adding && !(await confirmDiscard("pdf"))) return;
     const pdfs = await Promise.all(files.filter(isPdf).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
-    const srcs = await toSources(pdfs, files.filter((f) => f.type.startsWith("image/")));
-    doc ? appendSources(srcs) : openSources(srcs);
+    const srcs = await toSources(pdfs, images);
+    if (adding) return appendSources(srcs);
+    if (srcs.length) setMode("pdf");
+    await openSources(srcs);
+  };
+  // "dragover" repeats while files are over the window and nothing reliable says they left, so the notice fades on its own.
+  const [dropping, setDropping] = useState(false);
+  const dropTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!e.dataTransfer.types.includes("Files")) return;
+    setDropping(true);
+    clearTimeout(dropTimer.current);
+    dropTimer.current = setTimeout(() => setDropping(false), 400);
   };
 
   const openWriter = async (next: { file: LptkFile | null; path?: string; name: string; saved: LptkFile | null }) => {
@@ -1049,10 +1069,11 @@ export default function App() {
     <TooltipProvider delay={500}>
       <div
         className="relative h-screen overflow-hidden bg-canvas text-foreground"
-        onDragOver={(e) => e.preventDefault()}
+        onDragOver={dragOver}
         onDrop={(e) => {
           e.preventDefault();
-          if (e.dataTransfer.files.length) ingest([...e.dataTransfer.files]);
+          setDropping(false);
+          if (e.dataTransfer.files.length) ingest([...e.dataTransfer.files]).catch((err) => toast.error(t("Operazione non riuscita: {error}", { error: String((err as Error).message ?? err) })));
         }}
       >
         {/* Panels stand beside the pages, not over them; in a small window the left one floats above. */}
@@ -1542,6 +1563,11 @@ export default function App() {
             setPwRequest(null);
           }}
         />
+        {dropping && (
+          <div role="status" className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-[14px] border-2 border-dashed border-ink bg-ink/5">
+            <p className="float-surface max-w-[80%] truncate rounded-full px-4 py-2 text-[13px] font-medium">{adding ? t("Rilascia per aggiungere le pagine in fondo a «{name}»", { name: doc.name }) : t("Rilascia per aprire")}</p>
+          </div>
+        )}
         <Toaster position="top-center" offset={60} />
       </div>
     </TooltipProvider>
