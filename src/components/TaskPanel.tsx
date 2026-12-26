@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PATTERNS, type Pattern } from "@/lib/redact";
+import type { Item } from "@/lib/document";
+import { isRedacted, PATTERNS, type Pattern, type RedactBox } from "@/lib/redact";
 import { Segmented } from "@/components/Chrome";
 import type { Compression } from "@/lib/tools";
 import { t } from "@/lib/i18n";
@@ -39,7 +40,8 @@ type Props = {
   onManageSignatures: () => void;
   canRepeat: boolean;
   onRepeat: () => void;
-  onRedact: (query: string, patterns: Pattern[]) => Promise<{ found: number; pages: number }>;
+  items: Item[];
+  onRedact: (query: string, patterns: Pattern[]) => Promise<RedactBox[]>;
   onPlaceSignature: (src: string) => void;
   onDate: () => void;
   onText: () => void;
@@ -57,7 +59,9 @@ export function TaskPanel(p: Props) {
   const [compressed, setCompressed] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [patterns, setPatterns] = useState<Pattern[]>([]);
-  const [redacted, setRedacted] = useState<{ found: number; pages: number } | null>(null);
+  const [boxes, setBoxes] = useState<RedactBox[] | null>(null);
+  // Undoing takes the boxes away, and the message about them with it.
+  const redacted = boxes && (!boxes.length || boxes.some((b) => isRedacted(p.items, b))) ? { found: boxes.length, pages: new Set(boxes.map((b) => b.page)).size } : null;
   const title = TASKS.find((x) => x.task === p.task)!.title;
   const save = (
     <Button type="button" className="h-9 w-full rounded-full" disabled={p.busy} onClick={p.onSave}>
@@ -164,17 +168,20 @@ export function TaskPanel(p: Props) {
           className="flex flex-col gap-5"
           onSubmit={async (e) => {
             e.preventDefault();
-            setRedacted(await p.onRedact(query, patterns));
+            const button = e.currentTarget.querySelector<HTMLElement>("[type=submit]")!;
+            const found = await p.onRedact(query, patterns);
+            setBoxes(found);
+            if (found.length) button.focus(); // in the field, ⌘Z would undo the typing instead of the boxes
           }}
         >
           <section className="grid gap-3">
             <p className="text-muted-foreground">{t("Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.")}</p>
             {p.hasFields && <p className="font-medium">{t("Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.")}</p>}
-            <Input autoFocus aria-label={t("Testo da cercare, es. un nome")} placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setRedacted(null))} />
+            <Input autoFocus aria-label={t("Testo da cercare, es. un nome")} placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setBoxes(null))} />
             <div className="grid gap-2">
               {(Object.keys(PATTERNS) as Pattern[]).map((k) => (
                 <Label key={k}>
-                  <Checkbox checked={patterns.includes(k)} onCheckedChange={(on) => (setPatterns(on ? [...patterns, k] : patterns.filter((x) => x !== k)), setRedacted(null))} />
+                  <Checkbox checked={patterns.includes(k)} onCheckedChange={(on) => (setPatterns(on ? [...patterns, k] : patterns.filter((x) => x !== k)), setBoxes(null))} />
                   {PATTERNS[k].label}
                 </Label>
               ))}

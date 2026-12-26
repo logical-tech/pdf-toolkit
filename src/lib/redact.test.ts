@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findRanges, joinWords } from "./redact.ts";
+import { findRanges, isRedacted, joinWords } from "./redact.ts";
 
 const found = (text: string, query: string, ...p: Parameters<typeof findRanges>[2]) => findRanges(text, query, p).map(([a, b]) => text.slice(a, b));
 
@@ -32,4 +32,12 @@ test("words read by OCR are matched together, with one box per line", () => {
     { x: 0, y: 20, w: 50, h: 12 },
   ]);
   assert.deepEqual(joinWords([]).boxes(0, 5), []);
+});
+
+test("a place already blacked out is recognised, so searching again adds nothing", () => {
+  const box = { id: "a", page: "1", kind: "rect" as const, style: "redact" as const, x: 10, y: 10, w: 50, h: 12 };
+  assert.ok(isRedacted([box], { ...box, id: "b" }));
+  assert.ok(!isRedacted([box], { ...box, x: 40 }));
+  assert.ok(!isRedacted([box], { ...box, page: "2" }));
+  assert.ok(!isRedacted([{ ...box, style: "highlight" }], box));
 });

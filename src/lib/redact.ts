@@ -1,6 +1,7 @@
 import { pageProxy, viewportOf, type Item, type OcrWords, type Source, type Work } from "@/lib/document";
 import { t } from "./i18n.ts";
 
+export type RedactBox = Extract<Item, { kind: "rect" }>;
 export type Pattern = "cf" | "piva" | "iban" | "email" | "phone";
 
 // shortcut: shapes only, no checksums (a CF with a wrong control letter still matches); fine for "find to review".
@@ -43,12 +44,16 @@ export function joinWords(words: OcrWords) {
   return { text: words.map((w) => w.text).join(" "), boxes };
 }
 
+/** Whether a black box already covers the area of `box`. */
+export const isRedacted = (items: Item[], box: RedactBox) =>
+  items.some((i) => i.kind === "rect" && i.style === "redact" && i.page === box.page && i.x < box.x + 0.5 && i.y < box.y + 0.5 && i.x + i.w > box.x + box.w - 0.5 && i.y + i.h > box.y + box.h - 0.5);
+
 // Black boxes over every match, in the text layer and in the words read by OCR.
 // shortcut: where a match starts inside a text run is measured with the run's CSS font family, not the embedded font; reviewed by eye.
-export async function redactionsFor(sources: Source[], work: Work, query: string, patterns: Pattern[]): Promise<Item[]> {
-  const made: Item[] = [];
+export async function redactionsFor(sources: Source[], work: Work, query: string, patterns: Pattern[]): Promise<RedactBox[]> {
+  const made: RedactBox[] = [];
   const ctx = document.createElement("canvas").getContext("2d")!;
-  const box = (page: string, x: number, y: number, w: number, h: number): Item => ({ id: crypto.randomUUID(), page, kind: "rect", style: "redact", x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
+  const box = (page: string, x: number, y: number, w: number, h: number): RedactBox => ({ id: crypto.randomUUID(), page, kind: "rect", style: "redact", x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
   for (const ref of work.pages) {
     const page = pageProxy(sources, ref);
     const vp = viewportOf(page, ref, 1);

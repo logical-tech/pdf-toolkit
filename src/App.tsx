@@ -104,7 +104,7 @@ import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
-import { joinWords, type Pattern, redactionsFor } from "@/lib/redact";
+import { isRedacted, joinWords, type Pattern, redactionsFor } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
@@ -566,10 +566,12 @@ export default function App() {
   };
 
   const redactMatches = async (query: string, patterns: Pattern[]) => {
-    if (!doc) return { found: 0, pages: 0 };
-    const made = await redactionsFor(doc.sources, work, query, patterns);
-    if (made.length) setWork((w) => ({ ...w, items: [...w.items, ...made] }), `redact:${made[0].id}`);
-    return { found: made.length, pages: new Set(made.map((m) => m.page)).size };
+    const boxes = await redactionsFor(doc!.sources, work, query, patterns);
+    setWork((w) => {
+      const missing = boxes.filter((b) => !isRedacted(w.items, b));
+      return missing.length ? { ...w, items: [...w.items, ...missing] } : w;
+    }, `redact:${crypto.randomUUID()}`);
+    return boxes;
   };
 
   const placeImage = async (src: string, width: number, hint: string) => {
@@ -1542,6 +1544,7 @@ export default function App() {
             onManageSignatures={() => setSigsOpen(true)}
             canRepeat={work.pages.length > 1 && work.items.some((i) => i.id === selectedId && i.kind === "image")}
             onRepeat={() => selectedId && repeatOnAllPages(selectedId)}
+            items={work.items}
             onRedact={redactMatches}
             onPlaceSignature={(src) => placeImage(src, 160, t("Clicca sulla pagina dove vuoi la firma"))}
             onDate={tools.find((x) => x.key === "date")!.pick}
