@@ -566,12 +566,12 @@ export default function App() {
   };
 
   const redactMatches = async (query: string, patterns: Pattern[]) => {
-    const boxes = await redactionsFor(doc!.sources, work, query, patterns);
+    const made = await redactionsFor(doc!.sources, work, query, patterns);
     setWork((w) => {
-      const missing = boxes.filter((b) => !isRedacted(w.items, b));
+      const missing = made.boxes.filter((b) => !isRedacted(w.items, b));
       return missing.length ? { ...w, items: [...w.items, ...missing] } : w;
     }, `redact:${crypto.randomUUID()}`);
-    return boxes;
+    return made;
   };
 
   const placeImage = async (src: string, width: number, hint: string) => {

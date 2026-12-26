@@ -174,8 +174,10 @@ test("find and redact covers every match, in the page text and in recognised wor
   const src = await source("a", texts("Mario Rossi", "Mario Rossi", ""));
   const pages = refs(src);
   pages[1].rotation = 90;
-  const found = await redactionsFor([src], work(pages, { ocr: { [pages[2].id]: [{ text: "ROSSI", x: 10, y: 20, w: 50, h: 12 }] } }), "rossi", []);
+  const { boxes: found, ...counts } = await redactionsFor([src], work(pages, { ocr: { [pages[2].id]: [{ text: "ROSSI", x: 10, y: 20, w: 50, h: 12 }] } }), "rossi", []);
   assert.deepEqual(found.map((i) => i.page), pages.map((p) => p.id));
+  assert.deepEqual(counts, { found: 3, read: true, unread: 0 });
+  assert.deepEqual(await redactionsFor([src], work(pages), "bianchi", []), { boxes: [], found: 0, read: false, unread: 1 });
   const [straight, turned, scanned] = found.map((i) => ("w" in i ? [i.x, i.y, i.w, i.h] : []));
   // "Mario " is about 41 points wide at size 14, "Rossi" about 36; the baseline is 62 points from the top.
   assert.ok(straight[0] > 85 && straight[0] < 93 && straight[0] + straight[2] >= 124 && straight[1] < 52 && straight[1] + straight[3] > 64, `${straight}`);

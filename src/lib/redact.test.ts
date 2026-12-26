@@ -22,6 +22,26 @@ test("ordinary words are not taken for an IBAN or a fiscal code", () => {
   assert.deepEqual(found("Il contratto è valido dal 2024 per ARTICOLO DODICESIMO", "", "iban", "cf"), []);
 });
 
+test("phones written in pairs are found, amounts, dates and codes are not", () => {
+  const phones = ["06 12 34 56 78", "+39 340 12 34 567", "340 12 34 567", "347 123 45 67", "02 123 45 67", "0521 12 34 56", "011 12 34 567", "333/1234567", "0373 123456"];
+  for (const p of phones) assert.deepEqual(found(`tel. ${p}, grazie`, "", "phone"), [p]);
+  const others = ["350 1200 3400", "350 12 34", "347 123 45 67,50", "€ 1.350,00", "3 500 000", "03 12 2024", "01 12 24 10 30", "03/12/2024 10:30", "12.03.24", "02.03.01.05", "12 34 56 78 90", "00184 Roma", "300 12 34 56 78 90"];
+  for (const o of others) assert.deepEqual(found(`voce ${o} fine`, "", "phone"), [], o);
+});
+
+test("in words read by OCR a pattern stops at the end of a line and at a column gap", () => {
+  const row = (y: number, ...cells: [string, number][]) => cells.flatMap(([text, x]) => text.split(" ").map((s, i, all) => ({ text: s, x: x + all.slice(0, i).join(" ").length * 10 + (i && 10), y, w: s.length * 10, h: 14 })));
+  const words = [...row(0, ["IBAN IT60 X054 2811 1010 0000 0123 456", 0]), ...row(20, ["IBAN 1T60 X054", 0]), ...row(40, ["340", 0], ["120", 100], ["7800", 200]), ...row(60, ["340 12 34 567", 0])];
+  const { text, lines, boxes } = joinWords(words);
+  const ranges = findRanges(text, "", ["iban", "phone"], lines);
+  assert.deepEqual(ranges.map(([a, b]) => text.slice(a, b)), ["IT60 X054 2811 1010 0000 0123 456", "340 12 34 567"]);
+  assert.deepEqual(ranges.map((r) => boxes(...r).length), [1, 1]);
+});
+
+test("a stretch found twice counts once", () => {
+  assert.deepEqual(found("scrivi a mario.rossi@esempio.it", "rossi", "email"), ["mario.rossi@esempio.it"]);
+});
+
 test("words read by OCR are matched together, with one box per line", () => {
   const word = (text: string, x: number, y: number) => ({ text, x, y, w: text.length * 10, h: 12 });
   const { text, boxes } = joinWords([word("Sig.ra", 0, 0), word("Anna", 70, 1), word("Verdi", 120, 0), word("Anna", 180, 0), word("Verdi", 0, 20)]);
