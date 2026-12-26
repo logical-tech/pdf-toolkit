@@ -32,20 +32,25 @@ Dopo la prima installazione, gli aggiornamenti arrivano da soli.
 
 ```bash
 pnpm install                                   # copia anche i file dell'OCR in public/ocr
-scripts/build-ghostscript.sh aarch64-apple-darwin   # Ghostscript per il PDF/A (una volta sola)
+scripts/build-ghostscript.sh aarch64-apple-darwin   # Ghostscript per PDF/A e compressione (una volta sola)
 pnpm tauri dev
 pnpm test
 ```
 
 ## Pubblicare una versione
 
-1. Alza la versione in `package.json` e `src-tauri/tauri.conf.json`.
+1. Alza la versione in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` e `src-tauri/tauri.conf.json`. Se sono cambiate le dipendenze: `pnpm build && node scripts/third-party-licenses.mjs`.
 2. Crea e pusha il tag: `git tag v0.2.0 && git push origin v0.2.0`.
 3. La GitHub Action compila per macOS (Apple Silicon e Intel), Windows e Linux e crea una release in bozza con `latest.json`.
-4. Pubblica la bozza: le app installate si aggiornano.
+4. Controlla che tutti i job siano verdi: ognuno apre i pacchetti finali e fallisce se mancano i file di licenza. Se uno è rosso, la bozza non va pubblicata.
+5. Pubblica la bozza: le app installate si aggiornano.
 
 Gli aggiornamenti sono firmati: la chiave privata sta fuori dal repo (`~/.tauri/pdf-toolkit.key`) e nei secret `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. La pubblica è in `src-tauri/tauri.conf.json`.
 
 ## Licenza
 
-[CC BY-NC-SA 4.0](LICENSE): puoi usarlo, modificarlo e condividerlo citando l'autore, **non per scopi commerciali**, e le versioni modificate vanno condivise con la stessa licenza. I componenti inclusi hanno le proprie licenze: vedi [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (Ghostscript è AGPL-3.0).
+PDF Toolkit è *source-available* con licenza [PolyForm Shield 1.0.0](LICENSE): puoi usarlo anche per lavoro, modificarlo e condividerlo, ma **non per offrire un prodotto concorrente**. Chi ne riceve una copia deve ricevere anche la licenza e la riga `Required Notice`. Fa fede il testo della licenza.
+
+- La licenza copre solo il nostro codice. I componenti inclusi mantengono la propria: vedi [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Ghostscript, incluso come programma separato, resta **AGPL-3.0**.
+- Le versioni fino alla 0.4.1 compresa mantengono la [licenza precedente, CC BY-NC-SA 4.0](https://github.com/logical-tech/pdf-toolkit/blob/v0.4.1/LICENSE).

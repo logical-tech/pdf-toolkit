@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a self-contained Ghostscript (used only for PDF/A export) as a Tauri sidecar:
+# Builds a self-contained Ghostscript (PDF/A export and compression) as a Tauri sidecar:
 # src-tauri/binaries/gs-<target-triple>. Third-party libraries come from the Ghostscript source tree and the
 # init files are compiled into the binary, so it runs on machines without Homebrew or any Ghostscript install.
 # Usage: scripts/build-ghostscript.sh <target-triple> [work-dir]

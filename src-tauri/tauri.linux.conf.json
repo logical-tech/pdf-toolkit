@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/common-licenses": "/usr/share/common-licenses",
+          "/usr/share/doc/dconf-gsettings-backend/copyright": "/usr/share/doc/dconf-gsettings-backend/copyright",
+          "/usr/share/doc/glib-networking/copyright": "/usr/share/doc/glib-networking/copyright",
+          "/usr/share/doc/libbz2-1.0/copyright": "/usr/share/doc/libbz2-1.0/copyright",
+          "/usr/share/doc/libcap2/copyright": "/usr/share/doc/libcap2/copyright",
+          "/usr/share/doc/libdbus-1-3/copyright": "/usr/share/doc/libdbus-1-3/copyright",
+          "/usr/share/doc/libkeyutils1/copyright": "/usr/share/doc/libkeyutils1/copyright",
+          "/usr/share/doc/liblzma5/copyright": "/usr/share/doc/liblzma5/copyright",
+          "/usr/share/doc/libpcre3/copyright": "/usr/share/doc/libpcre3/copyright",
+          "/usr/share/doc/libselinux1/copyright": "/usr/share/doc/libselinux1/copyright",
+          "/usr/share/doc/librsvg2-common/copyright": "/usr/share/doc/librsvg2-common/copyright"
+        }
+      }
+    }
+  }
+}
