@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { deflateSync, inflateSync } from "node:zlib";
 import { test } from "node:test";
-import { PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts, type PDFRef } from "@cantoo/pdf-lib";
+import { PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFRef, PDFString, StandardFonts } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
 import { NO_STAMPS, loadSource, type Item, type PageRef, type Source, type Work } from "./document.ts";
 import { exportPdf } from "./export.ts";
@@ -675,4 +675,46 @@ test("bookmarks that open a tag, or nothing that can be found, are told apart", 
   assert.deepEqual(await titles(out), ["TENUTO tag", "TENUTO azione", "TENUTO web"]);
   const two = await source("d", texts("Uno", "Due"));
   assert.equal((await titles(await exportPdf([src, two], work([...refs(src), refs(two)[0]])))).length, 7, "all stay when no page of the file goes");
+});
+
+test("fields with a broken look and pages listed as their own resources still save", async () => {
+  const doc = await PDFDocument.create();
+  await texts("Uno", "Due")(doc);
+  const [first, second] = doc.getPages();
+  const field = doc.getForm().createTextField("campo");
+  field.addToPage(first, { x: 60, y: 300, width: 100, height: 20 });
+  field.acroField.getWidgets()[0].dict.set(N("AP"), doc.context.obj({ N: add(doc, { S: "GoTo", D: [second.ref, "Fit"] }) }));
+  // Saving as usual would draw the field again.
+  const src = (await loadSource("a", await doc.save({ updateFieldAppearances: false }), async () => null))!;
+  assert.equal((await pageTexts(await exportPdf([src], work([refs(src)[0]])))).length, 1);
+
+  const own = await source("b", async (d) => {
+    await texts("Uno", "Due")(d);
+    for (const page of d.getPages()) page.node.set(N("Resources"), page.ref);
+  });
+  for (const sanitize of [false, true]) assert.equal((await open(await exportPdf([own], work([refs(own)[0]]), { layout: "2up", sanitize }))).numPages, 1);
+});
+
+test("a list of annotations that names the page tree or the form does not take them away", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "SEGRETO-due", "Tre")(doc);
+    const pages = doc.getPages();
+    const field = doc.getForm().createTextField("campo");
+    field.addToPage(pages[0], { x: 60, y: 300, width: 100, height: 20 });
+    const form = doc.catalog.get(N("AcroForm"))!;
+    const root = doc.catalog.get(N("Pages"))!;
+    const branch = doc.context.register(doc.context.obj({ Type: "Pages", Parent: root, Count: 3, Kids: pages.map((p) => p.ref) }));
+    doc.catalog.Pages().set(N("Kids"), doc.context.obj([branch]));
+    for (const p of pages) p.node.set(N("Parent"), branch);
+    const formRef = form instanceof PDFRef ? form : doc.context.register(form);
+    doc.catalog.set(N("AcroForm"), formRef);
+    pages[1].node.set(N("Annots"), doc.context.obj([root, branch, formRef]));
+  });
+  const all = refs(src);
+  for (const layout of ["original", "2up"] as const) {
+    const out = await exportPdf([src], work([all[0], all[2]]), { layout });
+    assert.equal((await open(out)).numPages, layout === "2up" ? 1 : 2);
+    assert.doesNotMatch(await everything(out), /SEGRETO/);
+    if (layout === "original") assert.equal((await PDFDocument.load(out)).getForm().getFields().length, 1);
+  }
 });

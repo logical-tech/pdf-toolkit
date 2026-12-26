@@ -130,8 +130,11 @@ function usedNames(doc: PDFDocument, content: PDFObject | undefined, resources: 
 function allDicts(doc: PDFDocument): PDFDict[] {
   const out: PDFDict[] = [];
   const stack = doc.context.enumerateIndirectObjects().map(([, o]) => o);
+  const seen = new Set<PDFObject>(); // in a damaged file, laying pages out may write a dictionary inside itself
   while (stack.length) {
     const o = stack.pop()!;
+    if (seen.has(o)) continue;
+    if (o instanceof PDFArray || o instanceof PDFDict || o instanceof PDFStream) seen.add(o);
     const dict = o instanceof PDFStream ? o.dict : o;
     if (dict instanceof PDFDict) out.push(dict);
     for (const v of o instanceof PDFArray ? o.asArray() : dict instanceof PDFDict ? dict.values() : []) if (!(v instanceof PDFRef)) stack.push(v);
@@ -414,8 +417,7 @@ function pointing(doc: PDFDocument, test: (o: PDFDict) => boolean): Set<PDFObjec
     return target;
   };
   for (const dict of allDicts(doc))
-    for (const [k, v] of dict.entries()) {
-      if (k === N("N")) continue; // how a field looks, never an action: pdf-lib cannot save a field without it
+    for (const v of dict.values()) {
       const target = check(v);
       if (target instanceof PDFArray) target.asArray().forEach(check);
     }
@@ -499,10 +501,10 @@ function stripPages(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, numb
   const shared = reach(doc, [...catalog.entries().flatMap(([k, v]) => (byPage.includes(k) ? [] : [v])), dictIn(catalog, "AcroForm")?.get(N("DR")), ...names], theirs);
   const needed = reach(doc, kept.map((p) => p.ref), theirs, unused);
   const gone = new Set<PDFObject>();
-  // Damaged files may list the document's own structures among a page's resources, or have articles and tagged objects that no page tells of.
+  // Damaged files may list the document's own structures among a page's resources or annotations, or have articles and tagged objects that no page tells of.
   const skeleton = new Set<PDFObject>(catalog.values());
   const loose = dropped.size ? [...(listIn(catalog, "Threads")?.asArray() ?? []), ...allDicts(doc).flatMap((o) => (o.get(N("Type")) === N("OBJR") ? [o.get(N("Obj"))] : []))] : [];
-  for (const o of reach(doc, [...unused.filter((o) => !skeleton.has(o)), ...loose, ...theirs, ...objects.flatMap(([ref]) => (dropped.has(ref.tag) ? [ref] : []))]))
+  for (const o of reach(doc, [...unused, ...loose, ...theirs, ...objects.flatMap(([ref]) => (dropped.has(ref.tag) ? [ref] : []))].filter((o) => !o || !skeleton.has(o))))
     if (o instanceof PDFRef && !dropped.has(o.tag) && !needed.has(o) && !shared.has(o)) gone.add(o);
 
   if (dropped.size) scrubTags(doc, (page) => !page || dropped.has(page), gone, shown);
@@ -536,6 +538,15 @@ function dropUnreachable(doc: PDFDocument) {
     else if (o instanceof PDFStream) stack.push(o.dict);
   }
   for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref.tag)) ctx.delete(ref);
+}
+
+// pdf-lib cannot save a field that has a look but not the normal one, as a damaged file may end up having.
+function mendLooks(doc: PDFDocument) {
+  for (const dict of allDicts(doc)) {
+    const look = dictIn(dict, "AP");
+    const normal = look?.lookup(N("N"));
+    if (look && !(normal instanceof PDFDict || normal instanceof PDFStream)) look.set(N("N"), doc.context.obj({}));
+  }
 }
 
 // Dictionaries whose keys are names somebody chose, not words of the format: a picture may well be called "AA".
@@ -627,12 +638,15 @@ function sanitize(doc: PDFDocument) {
   const hidden = ["AA", "AF", "EF", "JS", "Metadata", "PieceInfo", "SV"].map((k) => N(k));
   const lists = nameLists(doc);
   // They can hang from any object: pages, fields, annotations, pictures, a chain of actions.
+  const seen = new Set<PDFObject>();
   const clean = (o: PDFObject) => {
+    if (seen.has(o)) return;
+    if (o instanceof PDFArray || o instanceof PDFDict || o instanceof PDFStream) seen.add(o);
     if (o instanceof PDFArray) for (let i = o.size() - 1; i >= 0; i--) isHidden(value(o.get(i))) ? o.remove(i) : clean(o.get(i));
     const dict = o instanceof PDFStream ? o.dict : o;
     if (!(dict instanceof PDFDict)) return;
     for (const [k, v] of dict.entries()) {
-      if ((hidden.includes(k) && !lists.has(dict)) || isHidden(value(v))) k === N("N") ? dict.set(k, doc.context.obj({})) : dict.delete(k); // pdf-lib cannot save a field without "N", its look
+      if ((hidden.includes(k) && !lists.has(dict)) || isHidden(value(v))) dict.delete(k);
       else clean(v);
     }
   };
@@ -913,6 +927,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   stripPages(doc, final, blacked, sources.every((s) => s.pages.every((_, i) => inUse.has(`${s.id} ${i}`))));
 
   if (opts.sanitize) sanitize(doc);
+  mendLooks(doc);
   for (const a of work.attachments) await doc.attach(a.bytes, a.name, { creationDate: new Date(), modificationDate: new Date() });
   if (opts.compress) await compressJpegs(doc, opts.compress);
   if (opts.title) doc.setTitle(opts.title);
