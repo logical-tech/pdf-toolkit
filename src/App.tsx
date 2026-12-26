@@ -99,7 +99,7 @@ import {
   type Work,
 } from "@/lib/document";
 import { useHistory } from "@/lib/history";
-import { openPdf, overwritablePath, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
+import { openPdf, overwritablePath, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
 import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
@@ -109,12 +109,13 @@ import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
 import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
-import { clearRecent, compressWithGhostscript, convertPdfa, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
+import { clearRecent, compressWithGhostscript, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
 import { checkForUpdate, installUpdate } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
 import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
+import { build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
 import { cn } from "@/lib/utils";
 import { locale, t } from "@/lib/i18n";
 import type { WriterHandle } from "@/writer/api";
@@ -134,8 +135,6 @@ const WriterView = lazy(async () => ({ default: (await loadWriter()).WriterView 
 // `path` is the file "Salva" overwrites; documents built from drops, images or a .p7m have none until "Salva come".
 // Sources and the file's own outline never change after opening; everything editable lives in `Work`, with history.
 type Doc = { name: string; path?: string; sources: Source[]; fields: Field[]; outline: Bookmark[]; protection: Protection };
-// What "Salva" must reproduce when it rewrites `path`: the protection the file had, or the one "Salva come" gave it.
-type Protection = Pick<ExportOptions, "password" | "restrict" | "pdfa">;
 type View = "editor" | "pages";
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
@@ -379,7 +378,6 @@ export default function App() {
     doc ? appendSources(srcs) : openSources(srcs);
   };
 
-  // Every output goes through exportPdf so edits, stamps and options are applied the same way.
   const busyRef = useRef(false);
   const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
@@ -396,12 +394,7 @@ export default function App() {
       setBusy(false);
     }
   };
-  const build = async (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
-    (await import("@/lib/export")).exportPdf(d.sources, { ...w, pages, items: [...w.items, ...expandStamps(w.stamps, pages, d.sources, d.name)] }, opts);
-  const buildAll = async (d: Doc, w: Work, opts: Partial<ExportOptions>) => {
-    const bytes = await build(d, w, w.pages, opts);
-    return opts.pdfa ? convertPdfa(bytes) : bytes;
-  };
+  const build = (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) => buildPdf(d, w, pages, opts);
   const refsById = (ids: string[]) => work.pages.filter((p) => ids.includes(p.id));
 
   const flashSaved = (w: Work) => {
@@ -409,9 +402,8 @@ export default function App() {
     setSavedWork(w);
     setTimeout(() => setSaved(false), 2000);
   };
-  // "Salva" rewrites the open file as it is, keeping its open password; the export options belong to "Salva come".
   const overwrite = async (path: string, d: Doc, w: Work) => {
-    await overwritePdf(path, await buildAll(d, w, d.protection));
+    await overwritePdf(path, d, w);
     flashSaved(w);
     return true;
   };

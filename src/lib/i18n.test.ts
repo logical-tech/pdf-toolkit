@@ -31,3 +31,16 @@ test("every language translates every string, keeping its placeholders", async (
     for (const k of keys) assert.deepEqual(placeholders(dict[k]), placeholders(k), `${lang}: placeholders differ for "${k}"`);
   }
 });
+
+test("the chosen language is on screen once its dictionary has loaded", async () => {
+  const saved = globalThis.localStorage;
+  Object.assign(globalThis, { localStorage: { getItem: () => "de" } });
+  try {
+    const fresh = "./i18n.ts?de"; // the language is read once, when the module loads
+    const { loadLanguage, t } = (await import(fresh)) as typeof import("./i18n.ts");
+    await loadLanguage();
+    assert.equal(t("Operazione non riuscita: {error}", { error: "x" }), "Vorgang fehlgeschlagen: x");
+  } finally {
+    Object.assign(globalThis, { localStorage: saved });
+  }
+});
