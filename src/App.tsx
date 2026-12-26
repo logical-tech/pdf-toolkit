@@ -234,11 +234,24 @@ export default function App() {
     (document.activeElement as HTMLElement | null)?.blur();
     await new Promise((r) => setTimeout(r)); // React has rendered it by then
   };
-  const confirmDiscard = async (unsaved?: boolean) => {
+  // What is open, as of the last render: closing asks about each unsaved one and can save it on the spot.
+  const openNow = useRef<Record<"pdf" | "writer", { name: string; dirty: boolean; save: () => Promise<boolean> }>>(null!);
+  const confirmDiscard = async (...closing: ("pdf" | "writer")[]) => {
     await commitTyping();
-    if (!(unsaved ?? (!!doc && workRef.current !== savedWork))) return true;
-    const message = t("Le modifiche non salvate andranno perse. Continuare?");
-    return isTauri() ? ask(message, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(message);
+    for (const k of closing) {
+      const { name, dirty } = openNow.current[k];
+      if (!dirty) continue;
+      const lost = t("Se non le salvi, le modifiche andranno perse.");
+      const title = t("Salvare le modifiche a «{name}»?", { name });
+      if (!isTauri()) {
+        if (!window.confirm(t("Le modifiche non salvate andranno perse. Continuare?"))) return false;
+        continue;
+      }
+      const buttons = { yes: t("Salva"), no: t("Non salvare"), cancel: t("Annulla") };
+      const answer = await message(lost, { title, kind: "warning", buttons });
+      if (answer === buttons.yes ? !(await openNow.current[k].save()) : answer !== buttons.no) return false;
+    }
+    return true;
   };
 
   // A signed .p7m opens as the PDF it wraps; it cannot be saved back in place.
@@ -311,7 +324,7 @@ export default function App() {
   };
 
   const openWriter = async (next: { file: LptkFile | null; path?: string; name: string; saved: LptkFile | null }) => {
-    if (!(await confirmDiscard(writerDirty))) return false;
+    if (!(await confirmDiscard("writer"))) return false;
     await loadWriter();
     setWriter(next);
     setMode("writer");
@@ -320,19 +333,20 @@ export default function App() {
   };
   // Back to the last save; a document never saved goes away entirely.
   const discardWriter = async () => {
-    if (!(await confirmDiscard(true))) return;
+    const lost = t("Le modifiche non salvate andranno perse. Continuare?");
+    if (!(isTauri() ? await ask(lost, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(lost))) return;
     if (writer?.saved) setWriter((w) => w && { ...w, file: w.saved });
     else (setWriter(null), setMode("pdf"));
   };
   // Closes what is on screen; with nothing else open, the home shows again.
   const closeDocument = async () => {
     if (inWriter) {
-      if (!(await confirmDiscard(writerDirty))) return;
+      if (!(await confirmDiscard("writer"))) return;
       setWriter(null);
       setMode("pdf");
       return;
     }
-    if (!doc || !(await confirmDiscard())) return;
+    if (!doc || !(await confirmDiscard("pdf"))) return;
     doc.sources.forEach((s) => s.pdf.loadingTask.destroy());
     setDoc(null);
     history.reset(EMPTY_WORK);
@@ -353,7 +367,7 @@ export default function App() {
       const parsed = parseLptk(file.bytes);
       return openWriter({ file: parsed, path: file.path, name: file.name.replace(/\.lptk$/i, ""), saved: parsed });
     }
-    if (!file || !(await confirmDiscard())) return false;
+    if (!file || !(await confirmDiscard("pdf"))) return false;
     setMode("pdf");
     const srcs = await toSources([file]);
     await openSources(srcs, file);
@@ -381,14 +395,17 @@ export default function App() {
   const busyRef = useRef(false);
   const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
-    if (!doc || busyRef.current) return;
+    if (!doc || busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     try {
       await commitTyping();
-      if (await job(doc, workRef.current)) toast.success(label);
+      const done = await job(doc, workRef.current);
+      if (done) toast.success(label);
+      return done;
     } catch (e) {
       toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -407,10 +424,10 @@ export default function App() {
     flashSaved(w);
     return true;
   };
-  const save = () => {
+  const save = async () => {
     const path = doc?.path;
-    if (!path) return setSaveOpen(true);
-    run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
+    if (!path) return setSaveOpen(true), false;
+    return run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
   };
   const saveAs = () =>
     run(t("PDF salvato"), async (d, w) => {
@@ -441,6 +458,10 @@ export default function App() {
       toast.error(t("Salvataggio non riuscito: {error}", { error: String((e as Error).message ?? e) }));
       return null;
     }
+  };
+  openNow.current = {
+    pdf: { name: doc?.name ?? "", dirty, save },
+    writer: { name: writer?.name ?? "", dirty: writerDirty, save: async () => !!(await saveWriter()) },
   };
   const openPdfBytes = (name: string, bytes: Uint8Array, path?: string) => openFile({ name, bytes, path }).catch((e) => (toast.error(String(e)), false));
   const exportWriterPdf = async (bytes: Uint8Array, name: string) => {
@@ -617,7 +638,7 @@ export default function App() {
     if (!doc || inWriter) {
       if (next === "merge") {
         const files = await pickFiles("application/pdf,.pdf,.p7m", true);
-        if (!files.length || !(await confirmDiscard())) return;
+        if (!files.length || !(await confirmDiscard("pdf"))) return;
         const srcs = await toSources(await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
         if (!srcs.length) return;
         await openSources(srcs);
@@ -907,13 +928,12 @@ export default function App() {
   }, [!!doc, inWriter, !!writer?.file, recent]);
   useEffect(() => onOpenedFiles((paths) => actions.current.openRecent(paths[0])), []);
   // Closing the window with unsaved changes asks first.
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty || writerDirty;
+  const closeWindow = useRef(confirmDiscard);
+  closeWindow.current = confirmDiscard;
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
-      await commitTyping();
-      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
+      if (!(await closeWindow.current("pdf", "writer"))) return e.preventDefault();
       const closing = await stopInstallToClose((cancellable) => {
         const title = t("Installazione di Ghostscript");
         if (cancellable) return ask(t("L'installazione è in corso. Se chiudi ora si interrompe."), { title, kind: "warning", okLabel: t("Interrompi e chiudi"), cancelLabel: t("Annulla") });
