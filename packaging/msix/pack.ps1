@@ -14,7 +14,7 @@ if ($identity.publisher -match '^CN=[0-]+$') { '::warning::identity.json still h
 
 # Nothing outside the package may be needed, and Ghostscript must not be in it.
 $exe = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD\stage\pdf-toolkit.exe"))
-if ($exe -match 'VCRUNTIME140|MSVCP140') { throw 'pdf-toolkit.exe needs the Visual C++ runtime' }
+if ($exe -match '(VCRUNTIME140(_1)?|MSVCP140)\.dll\0') { throw 'pdf-toolkit.exe needs the Visual C++ runtime' }
 if (Get-ChildItem stage -Recurse -Include 'gs*.exe', 'gsdll*') { throw 'Ghostscript is in the package' }
 
 New-Item -ItemType Directory -Force out\resources\icons, out\layout, out\store, out\signed | Out-Null
