@@ -38,7 +38,7 @@ sha2 = "0.10"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization"] }
 
 # Like percent-encoding above, already in the tree through Tauri and its plugins.
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
