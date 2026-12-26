@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::FsExt;
 
@@ -198,18 +199,31 @@ fn compress_args(strong: bool, input: &Path, output: &Path) -> Vec<String> {
     ]
 }
 
-#[tauri::command]
-async fn compress_pdf(bytes: Vec<u8>, strong: bool) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
-        .await
-        .map_err(|e| format!("Compressione interrotta: {e}"))?
+/// The PDF travels as the raw body of the call: written out as JSON numbers it would take almost four times the space.
+/// JSON is what arrives where the webview cannot send raw bytes.
+fn pdf_bytes(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        InvokeBody::Json(json) => serde_json::from_value(json.clone()).map_err(|e| format!("PDF non valido: {e}")),
+    }
 }
 
 #[tauri::command]
-async fn convert_pdfa(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+async fn compress_pdf(request: Request<'_>) -> Result<Response, String> {
+    let (bytes, strong) = (pdf_bytes(request.body())?, request.headers().contains_key("strong"));
+    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
+        .await
+        .map_err(|e| format!("Compressione interrotta: {e}"))?
+        .map(Response::new)
+}
+
+#[tauri::command]
+async fn convert_pdfa(request: Request<'_>) -> Result<Response, String> {
+    let bytes = pdf_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || run_pdfa(bytes))
         .await
         .map_err(|e| format!("Conversione PDF/A interrotta: {e}"))?
+        .map(Response::new)
 }
 
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
