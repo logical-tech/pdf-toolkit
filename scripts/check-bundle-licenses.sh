@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Opens the final packages in a folder and fails if one of them lacks a license file or, on Windows, a DLL Ghostscript
-# needs. Every format built on this system must be there.
+# Opens the final packages in a folder and fails if one of them lacks a license file or contains Ghostscript, which users
+# install on their own. Every format built on this system must be there.
 # Usage: scripts/check-bundle-licenses.sh <bundle-dir>
 set -euo pipefail
 
@@ -10,14 +10,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REQUIRED=(
   LICENSE.txt=LICENSE
   THIRD_PARTY_NOTICES.md=THIRD_PARTY_NOTICES.md
-  AGPL-3.0.txt=licenses/AGPL-3.0.txt
-  ghostscript-components.txt=licenses/ghostscript-components.txt
   npm.txt=licenses/npm.txt
   rust.txt=licenses/rust.txt
   OFL-1.1-Roboto.txt=licenses/OFL-1.1-Roboto.txt
   WebView2-loader.txt=licenses/WebView2-loader.txt
-  build-ghostscript.sh=scripts/build-ghostscript.sh
-  fetch-ghostscript-windows.sh=scripts/fetch-ghostscript-windows.sh
 )
 
 case "$(uname -s)" in
@@ -52,7 +48,7 @@ unpack() { # <package> <empty folder>
 }
 
 check() { # <package name> <unpacked folder>
-  local dir gs entry file dll lib package link
+  local dir entry file lib package link
   dir=$(find "$2" -type d -name licenses | head -1)
   for entry in "${REQUIRED[@]}"; do
     file="${dir:-$2/licenses}/${entry%%=*}"
@@ -62,15 +58,14 @@ check() { # <package name> <unpacked folder>
     fi
   done
 
-  gs=$(find "$2" -type f \( -name gs -o -name gs.exe \) | head -1)
-  [[ -n $gs ]] || { fail "$1: Ghostscript is missing"; return; }
-  echo "  ok ${gs#"$2"/}"
-
-  if [[ $1 == *.exe || $1 == *.msi ]]; then
-    for dll in gsdll64.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do
-      if [[ -s $(dirname "$gs")/$dll ]]; then echo "  ok $dll next to gs.exe"; else fail "$1: $dll is missing next to gs.exe"; fi
-    done
-  fi
+  # By name, and by the banner every Ghostscript program and library carries, in case one was renamed. The Visual C++
+  # runtime was there only for Ghostscript.
+  while IFS= read -r file; do
+    fail "$1: contains Ghostscript: ${file#"$2"/}"
+  done < <({
+    find "$2" -type f \( -iname gs -o -iname gs.exe -o -iname 'gswin*' -o -iname 'gsdll*' -o -iname 'libgs.*' -o -iname 'vcruntime*' -o -iname 'msvcp*' \)
+    grep -rlaF 'GPL Ghostscript' "$2" || true
+  } | sort -u)
 
   # The AppImage also carries Ubuntu libraries: each needs its package's copyright file and the licenses that file cites.
   if [[ $1 == *.AppImage ]]; then
@@ -91,7 +86,7 @@ for format in "${FORMATS[@]}"; do
   found=0
   while IFS= read -r package; do
     found=$((found + 1))
-    echo "${package##*/}"
+    echo "${package##*/}: $(($(wc -c <"$package"))) bytes"
     out=$WORK/$format-$found
     mkdir "$out"
     if unpack "$package" "$out"; then check "${package##*/}" "$out"; else fail "${package##*/}: cannot be opened"; fi
@@ -101,4 +96,4 @@ for format in "${FORMATS[@]}"; do
 done
 
 ((errors == 0)) || { echo "$errors problems found"; exit 1; }
-echo "All packages carry their license files."
+echo "All packages carry their license files and none contains Ghostscript."

@@ -56,24 +56,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - name: Restore Ghostscript
-        id: gs-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: src-tauri/binaries
-          key: ghostscript-10.08.0-${{ matrix.target }}-${{ hashFiles('scripts/build-ghostscript.sh', 'scripts/fetch-ghostscript-windows.sh') }}
-      - name: Ghostscript
-        if: steps.gs-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 20
-        run: ${{ matrix.platform == 'windows-latest' && 'scripts/fetch-ghostscript-windows.sh' || format('scripts/build-ghostscript.sh {0}', matrix.target) }}
-      # Saved right away, so a later failure does not throw the build away.
-      - name: Save Ghostscript
-        if: steps.gs-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: src-tauri/binaries
-          key: ${{ steps.gs-cache.outputs.cache-primary-key }}
-
       - uses: pnpm/action-setup@v4
         with:
           version: 12
@@ -101,10 +83,10 @@ jobs:
         if: matrix.platform == 'macos-latest'
         run: tar czf "${{ matrix.bundle }}/macos/PDF Toolkit.app.tar.gz" -C "${{ matrix.bundle }}/macos" "PDF Toolkit.app"
 
-      - name: Check the license files inside the packages
+      - name: Check that the packages have their license files and no Ghostscript
         timeout-minutes: 10
         run: scripts/check-bundle-licenses.sh ${{ matrix.bundle }}
-      - name: The check rejects 0.4.1, released without license files
+      - name: The check rejects 0.4.1, released with Ghostscript inside
         timeout-minutes: 10
         run: |
           mkdir previous
@@ -114,7 +96,7 @@ jobs:
           done
           if scripts/check-bundle-licenses.sh previous > previous.log; then cat previous.log; exit 1; fi
           cat previous.log
-          for package in previous/*; do grep -q "${package#previous/}: licenses/AGPL-3.0.txt is missing" previous.log; done
+          for package in previous/*; do grep -q "${package#previous/}: contains Ghostscript" previous.log; done
       - name: Check that the third-party lists are up to date
         if: matrix.platform == 'ubuntu-22.04'
         run: node scripts/third-party-licenses.mjs && git diff --exit-code licenses
@@ -125,11 +107,43 @@ jobs:
           app="${{ matrix.bundle }}/macos/PDF Toolkit.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           grep -A1 'licenses/' "$app/Contents/_CodeSignature/CodeResources" | grep '<key>'
-      - name: Ghostscript runs with the DLLs of the package
+      - name: Updating 0.4.1 removes the Ghostscript it carried
         if: matrix.platform == 'windows-latest'
-        timeout-minutes: 10
+        timeout-minutes: 5
         shell: pwsh
-        run: scripts/test-ghostscript-windows.ps1 ${{ matrix.bundle }}
+        run: |
+          $dir = "$env:RUNNER_TEMP\update"
+          foreach ($setup in "previous/PDF.Toolkit_0.4.1_x64-setup.exe", (Get-ChildItem "${{ matrix.bundle }}/nsis/*.exe").FullName) {
+            Start-Process $setup "/S /D=$dir" -Wait
+            Write-Host "== $setup"; Get-ChildItem $dir -Name
+            if ($setup -like 'previous*' -and -not (Test-Path "$dir\gs.exe")) { throw '0.4.1 did not install its gs.exe' }
+          }
+          if (Get-ChildItem $dir -Include gs.exe, gsdll64.dll, msvcp140.dll, vcruntime140*.dll -Recurse) { throw 'Files of the old Ghostscript are still there' }
+
+      # The real thing, from the same sources and with the same code as the app: these machines are thrown away.
+      - name: Build the tests
+        timeout-minutes: 20
+        env:
+          # The Windows test must start without the Visual C++ runtime, removed below.
+          RUSTFLAGS: ${{ matrix.platform == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/tests
+        run: |
+          cargo test --lib --manifest-path src-tauri/Cargo.toml
+          cp "$(find "$CARGO_TARGET_DIR/debug/deps" -maxdepth 1 -type f -name 'pdf_toolkit_lib-*' \( -name '*.exe' -o ! -name '*.*' \) | head -1)" ./gs-test.exe
+      - name: Remove the Visual C++ runtime and any Ghostscript
+        timeout-minutes: 10
+        run: |
+          case $RUNNER_OS in
+            macOS) brew uninstall --ignore-dependencies ghostscript || true ;;
+            Linux) sudo apt-get update; sudo apt-get remove -y ghostscript || true; sudo apt-get install -y pkexec || sudo apt-get install -y policykit-1 ;;
+            Windows) pwsh -Command '
+              Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -match "Visual C\+\+ .*Redistributable \(x64\)" -and $_.QuietUninstallString } | ForEach-Object {
+                Write-Host "Removing $($_.DisplayName)"; cmd /c $_.QuietUninstallString }
+              Write-Host "Runtime still there: $(Test-Path $env:SystemRoot\System32\vcruntime140_1.dll)"' ;;
+          esac
+      - name: Install Ghostscript, convert to PDF/A, remove it
+        timeout-minutes: 10
+        run: ${{ matrix.platform == 'ubuntu-22.04' && 'sudo' || '' }} ./gs-test.exe --ignored --nocapture for_real
 
       - uses: actions/upload-artifact@v4
         with:

@@ -69,21 +69,16 @@
         "role": "Editor"
       }
     ],
-    "externalBin": [
-      "binaries/gs"
-    ],
     "resources": {
       "../LICENSE": "licenses/LICENSE.txt",
       "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
-      "../licenses/": "licenses/",
-      "../scripts/build-ghostscript.sh": "licenses/build-ghostscript.sh",
-      "../scripts/fetch-ghostscript-windows.sh": "licenses/fetch-ghostscript-windows.sh"
+      "../licenses/": "licenses/"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
     },
     "copyright": "\u00a9 2026 Logical Tech \u2014 PolyForm Shield 1.0.0",
-    "license": "LicenseRef-PolyForm-Shield-1.0.0 AND AGPL-3.0-or-later",
+    "license": "LicenseRef-PolyForm-Shield-1.0.0",
     "category": "Productivity",
     "shortDescription": "Firma, compila e sistema i PDF, tutto in locale"
   },
