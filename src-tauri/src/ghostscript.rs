@@ -1,7 +1,7 @@
 //! Finds the Ghostscript installed on this computer and, when the user asks, installs or removes it.
 //! It is Artifex's program, under the AGPL: PDF Toolkit never ships it and only fetches it from the sources below.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +11,8 @@ use std::time::Duration;
 use serde::Serialize;
 use sha2::{Digest, Sha512};
 
-/// Artifex's official Windows build. On a version bump copy the hash from the release's SHA512SUMS.
+/// Artifex's official Windows build. On a version bump copy the hash from the release's SHA512SUMS and update the
+/// positions below: the hash makes them exact, and CI installs for real.
 struct Installer {
     url: &'static str,
     size: u64,
@@ -22,6 +23,16 @@ const INSTALLER: Installer = Installer {
     size: 65_097_816,
     sha512: "495f06bd98760fc35eb37fc95c1e5934780bed8934cc0180cac58e66464aa09c92b020ff3d3e622a3ac5db792284444967a59b263c54d5fd364f221295e8852f",
 };
+
+/// The setup program cannot run silently (its `.onInit` cancels `/S`), so the app takes the files out of it.
+/// They sit in one LZMA stream: two header fields, then the data.
+const STREAM_START: u64 = 63_516;
+const STREAM_SIZE: u64 = 91_800_247;
+/// Name, position and size of each file in the unpacked stream. The DLL holds fonts, profiles and resources.
+const PROGRAM: [(&str, u64, u64); 3] = [("COPYING", 131_116, 34_520), ("gsdll64.dll", 41_240_812, 25_067_520), ("gswin64c.exe", 66_424_072, 93_696)];
+/// Microsoft's own setup for the libraries that Ghostscript needs.
+const RUNTIME: (&str, u64, u64) = ("vcredist_x64.exe", 66_517_772, 25_245_176);
+const RUNTIME_SHA512: &str = "fa8627055bbeb641f634b56059e7b5173e7c64faaa663e050c20d01d708a64877e71cd0b974282c70cb448e877313b1cf0519cf6128c733129b045f2b961a09b";
 
 /// A Linux package manager. The removal commands refuse when another package needs Ghostscript (cups often does).
 #[derive(Debug, PartialEq)]
@@ -74,11 +85,16 @@ fn version_key(dir: &Path) -> Vec<u32> {
     name.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
 }
 
-fn candidates(os: &str, path: &[PathBuf], program_files: &Path) -> Vec<PathBuf> {
+/// Where the app puts Ghostscript on Windows: the user's own folder, so no administrator is needed.
+fn own_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("it.logicaltech.pdftoolkit").join("ghostscript")
+}
+
+fn candidates(os: &str, path: &[PathBuf], own: &Path, program_files: &Path) -> Vec<PathBuf> {
     if os == "windows" {
         let mut installs: Vec<PathBuf> = std::fs::read_dir(program_files.join("gs")).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         installs.sort_by_key(|d| std::cmp::Reverse(version_key(d)));
-        return path.iter().cloned().chain(installs.into_iter().map(|d| d.join("bin"))).map(|d| d.join("gswin64c.exe")).collect();
+        return std::iter::once(own.to_path_buf()).chain(path.iter().cloned()).chain(installs.into_iter().map(|d| d.join("bin"))).map(|d| d.join("gswin64c.exe")).collect();
     }
     // GUI apps on macOS do not inherit the shell PATH: Homebrew (Apple Silicon, Intel) and MacPorts.
     let usual = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].map(PathBuf::from);
@@ -87,7 +103,7 @@ fn candidates(os: &str, path: &[PathBuf], program_files: &Path) -> Vec<PathBuf> 
 
 pub fn find() -> Option<PathBuf> {
     let program_files = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
-    candidates(std::env::consts::OS, &path_dirs(), &program_files).into_iter().find(|p| p.is_file())
+    candidates(std::env::consts::OS, &path_dirs(), &own_dir(), &program_files).into_iter().find(|p| p.is_file())
 }
 
 /// A system program started from the app: no console window on Windows, no AppImage libraries on Linux.
@@ -251,16 +267,16 @@ fn as_root(args: &[&str]) -> Command {
     cmd
 }
 
-/// Runs one of Artifex's own setup programs silently; Windows asks the user for administrator rights.
+/// Runs a setup program and waits; Windows asks the user for administrator rights.
 #[cfg(windows)]
-fn run_elevated(program: &Path) -> Result<(), Error> {
+fn run_elevated(program: &Path, args: &str) -> Result<(), Error> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (verb, file, args) = (wide("runas".as_ref()), wide(program.as_os_str()), wide("/S".as_ref()));
+    let (verb, file, args) = (wide("runas".as_ref()), wide(program.as_os_str()), wide(args.as_ref()));
     // SAFETY: the structure is plain data, the strings outlive the call and the handle is closed once.
     unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -277,11 +293,12 @@ fn run_elevated(program: &Path) -> Result<(), Error> {
         let mut code = 0;
         GetExitCodeProcess(info.hProcess, &mut code);
         CloseHandle(info.hProcess);
-        if code == 0 { Ok(()) } else { Err(Error::Failed(format!("exit code {code}"))) }
+        // 1638: a newer version is already there. 3010: done, some files wait for a restart.
+        if matches!(code, 0 | 1638 | 3010) { Ok(()) } else { Err(Error::Failed(format!("exit code {code}"))) }
     }
 }
 #[cfg(not(windows))]
-fn run_elevated(_: &Path) -> Result<(), Error> {
+fn run_elevated(_: &Path, _: &str) -> Result<(), Error> {
     Err(failed("Windows only"))
 }
 
@@ -294,20 +311,56 @@ fn open_locked(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// Writes the listed files, in the order they have in the stream.
+fn unpack(setup: &mut (impl Read + Seek), files: &[(&str, u64, u64)], dir: &Path) -> std::io::Result<()> {
+    setup.seek(SeekFrom::Start(STREAM_START))?;
+    let mut head = [0; 5];
+    setup.read_exact(&mut head)?;
+    let dictionary = u32::from_le_bytes([head[1], head[2], head[3], head[4]]);
+    let mut stream = lzma_rust2::LzmaReader::new_with_props(BufReader::new(setup), STREAM_SIZE, head[0], dictionary, None)?;
+    let mut at = 0;
+    for (name, start, size) in files {
+        std::io::copy(&mut stream.by_ref().take(start - at), &mut std::io::sink())?;
+        std::io::copy(&mut stream.by_ref().take(*size), &mut std::fs::File::create_new(dir.join(name))?)?;
+        at = start + size;
+    }
+    Ok(())
+}
+
+/// Adds Microsoft's Visual C++ libraries when they are missing.
+fn add_runtime(setup: &mut (impl Read + Seek), dir: &Path) -> Result<(), Error> {
+    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
+    if ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"].iter().all(|dll| system.join(dll).is_file()) {
+        return Ok(());
+    }
+    unpack(setup, &[RUNTIME], dir).map_err(failed)?;
+    let path = dir.join(RUNTIME.0);
+    // Checked through the handle that stays open while it runs with administrator rights.
+    let mut file = open_locked(&path).map_err(failed)?;
+    verify(&mut file, RUNTIME_SHA512)?;
+    check_cancel()?;
+    run_elevated(&path, "/install /quiet /norestart")
+}
+
 async fn install_from_artifex(progress: &impl Fn(Progress)) -> Result<(), Error> {
-    let dir = std::env::temp_dir().join(format!("pdf-toolkit-ghostscript-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&dir).map_err(failed)?;
+    let own = own_dir();
+    let work = own.with_file_name(format!("ghostscript-{}", uuid::Uuid::new_v4()));
+    let program = work.join("program");
+    std::fs::create_dir_all(&program).map_err(failed)?;
     let result = async {
-        let setup = download(&INSTALLER, &dir, progress).await?;
-        // Checked again through the handle that stays open while it runs with administrator rights.
-        let mut file = open_locked(&setup).map_err(failed)?;
-        verify(&mut file, INSTALLER.sha512)?;
-        check_cancel()?;
+        let path = download(&INSTALLER, &work, progress).await?;
         progress(Progress::Install(String::new()));
-        run_elevated(&setup)
+        let mut setup = open_locked(&path).map_err(failed)?;
+        unpack(&mut setup, &PROGRAM, &program).map_err(failed)?;
+        add_runtime(&mut setup, &work)?;
+        check_cancel()?;
+        if own.exists() {
+            std::fs::remove_dir_all(&own).map_err(failed)?;
+        }
+        std::fs::rename(&program, &own).map_err(failed)
     }
     .await;
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&work);
     result
 }
 
@@ -333,17 +386,8 @@ fn remove() -> Result<(), Error> {
     CANCEL.store(false, Ordering::Relaxed);
     let Some(gs) = find() else { return Ok(()) };
     match source() {
-        Source::Artifex => {
-            let setup = gs.ancestors().nth(2).unwrap_or(&gs).join("uninstgs.exe");
-            run_elevated(&setup)?;
-            // The uninstaller goes on from a copy of itself after this process ends.
-            for _ in 0..120 {
-                if !gs.is_file() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(500));
-            }
-        }
+        // Only the copy the app made. The Visual C++ libraries stay: other programs may use them.
+        Source::Artifex => std::fs::remove_dir_all(own_dir()).map_err(failed)?,
         Source::Homebrew(brew) => {
             let mut cmd = command(brew);
             cmd.args(["uninstall", "ghostscript"]);
@@ -422,7 +466,7 @@ mod tests {
 
     #[test]
     fn looks_where_ghostscript_gets_installed() {
-        let mac = candidates("macos", &["/usr/bin".into()], Path::new(""));
+        let mac = candidates("macos", &["/usr/bin".into()], Path::new(""), Path::new(""));
         for dir in ["/opt/homebrew/bin/gs", "/usr/local/bin/gs", "/opt/local/bin/gs"] {
             assert!(mac.contains(&dir.into()), "{dir} is missing with the short PATH of a GUI app");
         }
@@ -430,8 +474,9 @@ mod tests {
         for version in ["gs9.56.1", "gs10.08.1", "gs10.7.0"] {
             std::fs::create_dir_all(program_files.0.join("gs").join(version)).unwrap();
         }
-        let first = candidates("windows", &[], &program_files.0).remove(0);
-        assert_eq!(first, program_files.0.join("gs").join("gs10.08.1").join("bin").join("gswin64c.exe"));
+        let windows = candidates("windows", &[], Path::new("own"), &program_files.0);
+        assert_eq!(windows[0], Path::new("own").join("gswin64c.exe"));
+        assert_eq!(windows[1], program_files.0.join("gs").join("gs10.08.1").join("bin").join("gswin64c.exe"));
     }
 
     #[test]

@@ -486,6 +486,9 @@ lock_api 0.4.14
 log 0.4.34
   License: MIT OR Apache-2.0
   Source: https://crates.io/crates/log/0.4.34
+lzma-rust2 0.27.0
+  License: Apache-2.0
+  Source: https://crates.io/crates/lzma-rust2/0.27.0
 markup5ever 0.39.0
   License: MIT OR Apache-2.0
   Source: https://crates.io/crates/markup5ever/0.39.0
@@ -5820,7 +5823,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ================================================================================
-embed_plist 1.2.2, rustls-platform-verifier 0.7.1, serialize-to-javascript 0.1.2, siphasher 1.0.4, tinyvec 1.13.3, utf8_iter 1.0.4, zeroize 1.9.1
+embed_plist 1.2.2, lzma-rust2 0.27.0, rustls-platform-verifier 0.7.1, serialize-to-javascript 0.1.2, siphasher 1.0.4, tinyvec 1.13.3, utf8_iter 1.0.4, zeroize 1.9.1
 ================================================================================
 
 Apache License

@@ -29,7 +29,7 @@ function origin(s: GhostscriptStatus) {
 }
 
 function howTo(s: GhostscriptStatus) {
-  if (s.source === "artifex") return t("PDF Toolkit scarica l'installer di Artifex, controlla che sia quello originale e lo avvia. Windows ti chiederà il permesso di amministratore. Se mancano, l'installer aggiunge anche le librerie Microsoft Visual C++.");
+  if (s.source === "artifex") return t("PDF Toolkit scarica il pacchetto di Artifex, controlla che sia quello originale e ne copia Ghostscript nella tua cartella utente. Se mancano le librerie Microsoft Visual C++, avvia il loro installer, che è nello stesso pacchetto: Windows ti chiederà il permesso di amministratore.");
   if (s.source === "homebrew") return t("Artifex non pubblica una versione per Mac e consiglia Homebrew, che hai già. Homebrew può aggiornare anche le librerie collegate. PDF Toolkit eseguirà questo comando:");
   if (s.source === "packages") return t("Il sistema ti chiederà la password di amministratore. PDF Toolkit eseguirà questo comando:");
   if (s.os === "macos") return t("Artifex non pubblica una versione per Mac e consiglia Homebrew o MacPorts. Installa Homebrew dal suo sito, poi esegui questo comando nel Terminale e torna qui:");
@@ -77,7 +77,7 @@ export function GhostscriptDialog() {
   const working = step.kind === "working";
   const progress = working ? step.progress : null;
   const share = progress && "download" in progress ? progress.download : null;
-  // Once an installer runs as administrator only its own window can stop it.
+  // What runs as administrator cannot be stopped from here.
   const canCancel = status.source === "homebrew" || (status.source === "artifex" && !(progress && "install" in progress));
   const command = status.command ?? (status.os === "macos" ? "brew install ghostscript" : null);
 

@@ -139,7 +139,9 @@ jobs:
             Windows) pwsh -Command '
               Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -match "Visual C\+\+ .*Redistributable \(x64\)" -and $_.QuietUninstallString } | ForEach-Object {
                 Write-Host "Removing $($_.DisplayName)"; cmd /c $_.QuietUninstallString }
-              Write-Host "Runtime still there: $(Test-Path $env:SystemRoot\System32\vcruntime140_1.dll)"' ;;
+              foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+                $path = "$env:SystemRoot\System32\$dll"
+                if (Test-Path $path) { Rename-Item $path "$dll.old" -ErrorAction Stop } }' ;;
           esac
       - name: Install Ghostscript, convert to PDF/A, remove it
         timeout-minutes: 10
