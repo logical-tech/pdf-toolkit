@@ -573,6 +573,7 @@ export default {
   "Ripeti su tutte le pagine": "Répéter sur toutes les pages",
   "Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.": "Masque en noir chaque occurrence sur toutes les pages. À l’enregistrement, le contenu dessous est réellement supprimé.",
   "Testo da cercare, es. un nome": "Texte à rechercher, ex. un nom",
+  "Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.": "Ce PDF contient des champs à remplir : dans le fichier caviardé, ils deviendront du texte fixe.",
   "Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.": "{n} occurrences caviardées sur {pages} pages. Vérifiez-les : ⌘Z annule.",
   "Nessuna occorrenza trovata. Le pagine scansionate vanno prima rese ricercabili.": "Rien trouvé. Les pages numérisées doivent d’abord être rendues consultables.",
   "Trova e oscura": "Rechercher et caviarder",

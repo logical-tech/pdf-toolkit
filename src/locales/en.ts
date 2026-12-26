@@ -573,6 +573,7 @@ export default {
   "Ripeti su tutte le pagine": "Repeat on All Pages",
   "Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.": "Blacks out every occurrence on all pages. When you save, the content underneath is really removed.",
   "Testo da cercare, es. un nome": "Text to find, e.g. a name",
+  "Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.": "This PDF has fields to fill in: in the redacted file they will become fixed text.",
   "Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.": "Redacted {n} occurrences on {pages} pages. Check them: ⌘Z undoes.",
   "Nessuna occorrenza trovata. Le pagine scansionate vanno prima rese ricercabili.": "Nothing found. Scanned pages must be made searchable first.",
   "Trova e oscura": "Find and Redact",

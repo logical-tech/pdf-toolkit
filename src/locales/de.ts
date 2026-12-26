@@ -573,6 +573,7 @@ export default {
   "Ripeti su tutte le pagine": "Auf allen Seiten wiederholen",
   "Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.": "Schwärzt jedes Vorkommen auf allen Seiten. Beim Sichern wird der Inhalt darunter wirklich entfernt.",
   "Testo da cercare, es. un nome": "Zu suchender Text, z. B. ein Name",
+  "Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.": "Dieses PDF hat ausfüllbare Felder: In der geschwärzten Datei werden sie zu festem Text.",
   "Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.": "{n} Vorkommen auf {pages} Seiten geschwärzt. Prüfe sie: ⌘Z macht rückgängig.",
   "Nessuna occorrenza trovata. Le pagine scansionate vanno prima rese ricercabili.": "Nichts gefunden. Gescannte Seiten müssen zuerst durchsuchbar gemacht werden.",
   "Trova e oscura": "Suchen und schwärzen",

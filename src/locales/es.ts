@@ -573,6 +573,7 @@ export default {
   "Ripeti su tutte le pagine": "Repetir en todas las páginas",
   "Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.": "Cubre en negro cada coincidencia en todas las páginas. Al guardar, el contenido de debajo se elimina de verdad.",
   "Testo da cercare, es. un nome": "Texto a buscar, p. ej. un nombre",
+  "Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.": "Este PDF tiene campos para rellenar: en el archivo con los datos ocultos pasarán a ser texto fijo.",
   "Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.": "Ocultadas {n} coincidencias en {pages} páginas. Revísalas: ⌘Z deshace.",
   "Nessuna occorrenza trovata. Le pagine scansionate vanno prima rese ricercabili.": "No se encontró nada. Las páginas escaneadas deben hacerse buscables antes.",
   "Trova e oscura": "Buscar y ocultar",

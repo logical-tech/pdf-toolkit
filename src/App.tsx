@@ -542,7 +542,9 @@ export default function App() {
       }, null);
     setEditingId(id);
   };
+  const isRedaction = (i: Item) => i.kind === "rect" && i.style === "redact";
   const add = (item: Item) => {
+    if (isRedaction(item) && hasFields && !work.items.some(isRedaction)) toast(t("Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso."));
     setWork((w) => ({ ...w, items: [...w.items, item] }), `add:${item.id}`);
     setSelectedId(item.id);
     if (tool.kind !== "pen") setTool({ kind: "select" });
@@ -931,6 +933,7 @@ export default function App() {
 
   // First launch shows the home tour, the first opened PDF the editor one; each runs once.
   const showEditor = !!doc && !inWriter;
+  const hasFields = !!doc?.fields.length || work.items.some((i) => i.kind === "field");
   const bothOpen = !!doc && !!writer;
   const rightPanel = !!doc && (!!task || (stampsOpen && view === "editor"));
   useEffect(() => {
@@ -1517,6 +1520,7 @@ export default function App() {
             pages={work.pages.length}
             size={doc.sources.reduce((n, s) => n + s.bytes.length, 0)}
             ocrPages={work.pages.filter((p) => work.ocr[p.id]).length}
+            hasFields={hasFields}
             signatures={loadSignatures()}
             onNewSignature={() => setSigOpen(true)}
             onManageSignatures={() => setSigsOpen(true)}

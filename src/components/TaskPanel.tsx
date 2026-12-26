@@ -33,6 +33,7 @@ type Props = {
   pages: number;
   size: number; // bytes of the opened file(s)
   ocrPages: number;
+  hasFields: boolean;
   signatures: string[];
   onNewSignature: () => void;
   onManageSignatures: () => void;
@@ -59,7 +60,7 @@ export function TaskPanel(p: Props) {
   const [redacted, setRedacted] = useState<{ found: number; pages: number } | null>(null);
   const title = TASKS.find((x) => x.task === p.task)!.title;
   const save = (
-    <Button className="h-9 w-full rounded-full" disabled={p.busy} onClick={p.onSave}>
+    <Button type="button" className="h-9 w-full rounded-full" disabled={p.busy} onClick={p.onSave}>
       {p.busy ? <Loader2 className="animate-spin" /> : <FileDown />} {t("Salva PDF…")}
     </Button>
   );
@@ -159,10 +160,17 @@ export function TaskPanel(p: Props) {
       )}
 
       {p.task === "redact" && (
-        <>
+        <form
+          className="flex flex-col gap-5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setRedacted(await p.onRedact(query, patterns));
+          }}
+        >
           <section className="grid gap-3">
             <p className="text-muted-foreground">{t("Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.")}</p>
-            <Input placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setRedacted(null))} />
+            {p.hasFields && <p className="font-medium">{t("Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.")}</p>}
+            <Input autoFocus aria-label={t("Testo da cercare, es. un nome")} placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setRedacted(null))} />
             <div className="grid gap-2">
               {(Object.keys(PATTERNS) as Pattern[]).map((k) => (
                 <Label key={k}>
@@ -178,11 +186,11 @@ export function TaskPanel(p: Props) {
             )}
             {!!redacted?.found && <DoneBar src={barLime} />}
           </section>
-          <Button className="h-9 w-full rounded-full" variant={redacted?.found ? "secondary" : "default"} disabled={p.busy || (!query.trim() && !patterns.length)} onClick={async () => setRedacted(await p.onRedact(query, patterns))}>
+          <Button className="h-9 w-full rounded-full" variant={redacted?.found ? "secondary" : "default"} type="submit" disabled={p.busy || (!query.trim() && !patterns.length)}>
             <EyeOff /> {t("Trova e oscura")}
           </Button>
           {!!redacted?.found && save}
-        </>
+        </form>
       )}
 
       {p.task === "ocr" && (
