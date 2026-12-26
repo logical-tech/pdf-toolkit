@@ -1,6 +1,6 @@
 // What the user removed must not be anywhere in the saved file.
 import assert from "node:assert/strict";
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import { test } from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts, type PDFRef } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
@@ -532,4 +532,59 @@ test("the black box covers the same area whatever the page's unit is", async () 
     for (const [x, y] of [[104, 104], [296, 104], [104, 156], [296, 156]]) assert.ok(at(x, y) < 40, `unit ${unit}: black at ${x},${y}`);
     for (const [x, y] of [[96, 130], [304, 130], [200, 96], [200, 164]]) assert.ok(at(x, y) > 200, `unit ${unit}: clear at ${x},${y}`);
   }
+});
+
+test("cleaning the file empties photos, signatures and attached files, and leaves pictures alone", async () => {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [64, 48];
+  const ctx = canvas.getContext("2d")!;
+  for (let i = 0; i < 64; i++) (ctx.fillStyle = `rgb(${i * 4}, ${255 - i * 3}, ${(i * 37) % 256})`), ctx.fillRect(i, 0, 1, 48);
+  const plain = new Uint8Array(await (await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), "image/jpeg", 0.9))).arrayBuffer());
+  const segment = (marker: number, text: string) => Buffer.concat([Buffer.from([0xff, marker, (text.length + 2) >> 8, (text.length + 2) & 255]), Buffer.from(text, "latin1")]);
+  const profile = segment(0xe2, "ICC_PROFILE\0\x01\x01TENUTO-icc");
+  const adobe = segment(0xee, "Adobe\0\x64\0\0\0\0\x01");
+  const photo = Buffer.concat([
+    plain.subarray(0, 2), segment(0xe1, "Exif\0\0SEGRETO-exif"), segment(0xe1, "http://ns.adobe.com/xap/1.0/\0SEGRETO-xmp"), segment(0xed, "Photoshop 3.0\0SEGRETO-iptc"), segment(0xfe, "SEGRETO-comment"),
+    segment(0xe2, "MPF\0SEGRETO-mpf"), profile, adobe, plain.subarray(2), plain.subarray(0, 2), segment(0xe1, "Exif\0\0SEGRETO-preview"), plain.subarray(2),
+  ]);
+  const src = await source("a", async (doc) => {
+    const page = doc.addPage([400, 400]);
+    const picture = (bytes: Uint8Array, more: object = {}) => doc.context.register(PDFRawStream.of(doc.context.obj({ Type: "XObject", Subtype: "Image", Width: 64, Height: 48, BitsPerComponent: 8, ColorSpace: "DeviceRGB", Filter: "DCTDecode", ...more } as never) as never, bytes));
+    const packed = picture(deflateSync(photo), { Filter: ["FlateDecode", "DCTDecode"] });
+    const grey = data(doc, "\0".repeat(16), { Type: "XObject", Subtype: "Image", Width: 4, Height: 4, BitsPerComponent: 8, ColorSpace: "DeviceGray" });
+    const state = { Type: "ExtGState", ca: 0.5 };
+    // Names in these lists are arbitrary, and may be the ones of hidden data.
+    const resources = { XObject: { AA: picture(photo), EF: packed, SV: grey }, ExtGState: { JS: state }, ColorSpace: { AF: ["Indexed", "DeviceRGB", 0, PDFHexString.of("ff0000")] } };
+    page.node.set(N("Resources"), doc.context.obj(resources as never));
+    page.node.set(N("Contents"), data(doc, "q 100 0 0 100 0 0 cm /AA Do Q q 100 0 0 100 100 0 cm /EF Do Q q /JS gs 100 0 0 100 200 0 cm /SV Do Q /AF cs 0 sc 0 200 50 50 re f"));
+    const sig = add(doc, { Type: "Sig", Filter: "Adobe.PPKLite", Name: hex("SEGRETO-name"), Reason: hex("SEGRETO-reason"), Location: hex("SEGRETO-place"), Contents: PDFHexString.of(Buffer.from("SEGRETO-certificate").toString("hex")), ByteRange: [0, 1, 2, 3] });
+    const look = data(doc, "0 0 1 rg 0 0 50 50 re f", { Type: "XObject", Subtype: "Form", BBox: [0, 0, 50, 50] });
+    const field = add(doc, { Type: "Annot", Subtype: "Widget", FT: "Sig", F: 4, T: hex("Firma"), V: sig, Rect: [300, 300, 350, 350], AP: { N: look }, SV: { Reasons: [hex("SEGRETO-seed")] } });
+    page.node.addAnnot(field);
+    doc.catalog.set(N("AcroForm"), doc.context.obj({ Fields: [field], SigFlags: 3 } as never));
+    doc.catalog.set(N("Perms"), doc.context.obj({ DocMDP: sig } as never));
+    doc.catalog.set(N("Collection"), doc.context.obj({ Type: "Collection", D: PDFString.of("SEGRETO-portfolio") } as never));
+    doc.catalog.set(N("DSS"), doc.context.obj({ Certs: [data(doc, "SEGRETO-dss")] } as never));
+    const popup = doc.context.nextRef();
+    const file = add(doc, { Type: "Annot", Subtype: "FileAttachment", Rect: [350, 0, 370, 20], Contents: hex("SEGRETO-note"), Popup: popup, AP: { N: data(doc, "", { Type: "XObject", Subtype: "Form", BBox: [0, 0, 1, 1] }) }, FS: { Type: "Filespec", F: PDFString.of("SEGRETO-file"), EF: { F: data(doc, "SEGRETO-data") } } });
+    doc.context.assign(popup, doc.context.obj({ Type: "Annot", Subtype: "Popup", Rect: box, Parent: file, Contents: hex("SEGRETO-popup") } as never));
+    page.node.addAnnot(file), page.node.addAnnot(popup);
+    const tag = add(doc, { Type: "StructElem", S: "Annot", Pg: page.ref, Alt: hex("SEGRETO-alt"), K: [{ Type: "OBJR", Obj: file }] });
+    const other = add(doc, { Type: "StructElem", S: "P", Alt: hex("TENUTO-alt") });
+    const parents = { Nums: [0, file] }; // a stray way to the note that is not the page's list
+    doc.catalog.set(N("StructTreeRoot"), add(doc, { Type: "StructTreeRoot", K: [add(doc, { Type: "StructElem", S: "Document", K: [tag, other] })], ParentTree: parents }));
+  });
+  assert.ok(secrets(await everything(src.bytes)).length > 12);
+  const out = await exportPdf([src], work(refs(src)), { sanitize: true });
+  const found = await everything(out);
+  assert.deepEqual(secrets(found), []);
+  for (const kept of ["TENUTO-icc", "Adobe\0", "TENUTO-alt"]) assert.ok(found.includes(kept), kept);
+  const [before, after] = [(await looks(src.bytes))[0], (await looks(out))[0]];
+  assert.ok(inked(after) > 15000);
+  assert.ok(same(before, after), "the page looks exactly the same");
+  // Same picture data to the byte: only the segments around it are gone.
+  const doc = await PDFDocument.load(out);
+  const photos = doc.context.enumerateIndirectObjects().flatMap(([, o]) => (o instanceof PDFRawStream && String(o.dict.get(N("Filter"))).includes("DCT") ? [Buffer.from(o.contents)] : []));
+  assert.equal(photos.length, 2);
+  for (const p of photos) assert.deepEqual(p, Buffer.concat([plain.subarray(0, 2), profile, adobe, plain.subarray(2)]));
 });

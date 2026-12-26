@@ -473,38 +473,107 @@ function nameLists(doc: PDFDocument): Set<PDFDict> {
   return out;
 }
 
+// A JPEG without EXIF, XMP, IPTC, comments, thumbnails and whatever follows the picture. The picture data is copied as it is, with
+// the segments that decide its colours: JFIF, the ICC profile and Adobe's.
+function bareJpeg(bytes: Uint8Array): Uint8Array {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
+  const kept: Uint8Array[] = [];
+  const starts = (at: number, tag: string) => [...tag].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+  let from = 0;
+  let end = bytes.length;
+  for (let i = 2; i + 3 < bytes.length || bytes[i + 1] === 0xd9; ) {
+    const marker = bytes[i + 1];
+    // Picture data, padding, and the markers that stand alone.
+    if (bytes[i] !== 0xff || marker <= 0x01 || marker === 0xff || (marker >= 0xd0 && marker <= 0xd8)) {
+      i++;
+      continue;
+    }
+    if (marker === 0xd9) {
+      end = i + 2;
+      break;
+    }
+    const next = i + 2 + ((bytes[i + 2] << 8) | bytes[i + 3]);
+    if (next > bytes.length) break; // damaged: the rest stays as it is
+    const needed = (marker === 0xe0 && starts(i + 4, "JFIF")) || (marker === 0xe2 && starts(i + 4, "ICC_PROFILE")) || (marker === 0xee && starts(i + 4, "Adobe"));
+    if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef && !needed)) {
+      kept.push(bytes.subarray(from, i));
+      from = next;
+    }
+    i = next;
+  }
+  kept.push(bytes.subarray(from, end));
+  const out = new Uint8Array(kept.reduce((n, k) => n + k.length, 0));
+  kept.reduce((at, k) => (out.set(k, at), at + k.length), 0);
+  return out;
+}
+
+function cleanJpegs(doc: PDFDocument) {
+  const [filter, parms, dct] = ["Filter", "DecodeParms", "DCTDecode"].map((k) => N(k));
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const filters = obj.dict.lookup(filter);
+    const list = filters instanceof PDFArray ? filters.asArray() : [filters];
+    if (list[list.length - 1] !== dct) continue;
+    const dict = obj.dict.clone(doc.context);
+    let jpeg = obj.contents;
+    if (list.length > 1) {
+      // The photo is packed once more: unpack it, and store it as a plain JPEG.
+      const options = obj.dict.lookup(parms);
+      dict.set(filter, doc.context.obj(list.slice(0, -1) as PDFName[]));
+      if (options instanceof PDFArray) dict.set(parms, doc.context.obj(options.asArray().slice(0, -1)));
+      try {
+        jpeg = decodePDFRawStream(PDFRawStream.of(dict, obj.contents)).decode();
+      } catch {
+        continue; // undecodable: keep the original
+      }
+      dict.set(filter, dct);
+      dict.delete(parms);
+      if (options instanceof PDFArray && options.size() === list.length) dict.set(parms, options.get(list.length - 1));
+    }
+    const bare = bareJpeg(jpeg);
+    if (bare.length < jpeg.length) doc.context.assign(ref, PDFRawStream.of(dict, bare));
+  }
+}
+
 // Metadata, scripts, attachments, signatures and private application data that travel unseen with a PDF.
 function sanitize(doc: PDFDocument) {
-  for (const key of ["OpenAction", "Names"]) doc.catalog.delete(N(key));
+  // Signatures (Perms and DSS hold copies and certificates) carry name, place and reason, and no longer hold for a changed file.
+  for (const key of ["OpenAction", "Names", "Collection", "Perms", "DSS"]) doc.catalog.delete(N(key));
+  doc.catalog.AcroForm()?.delete(N("SigFlags"));
   const info = doc.context.lookup(doc.context.trailerInfo.Info);
   if (info instanceof PDFDict) for (const key of info.keys()) info.delete(key);
   const value = (o: PDFObject) => (o instanceof PDFRef ? doc.context.lookup(o) : o);
-  const isScript = (o: PDFObject | undefined) => o instanceof PDFDict && o.get(N("S")) === N("JavaScript");
-  const hidden = ["AA", "AF", "EF", "JS", "Metadata", "PieceInfo"].map((k) => N(k));
+  const isHidden = (o: PDFObject | undefined) => o instanceof PDFDict && (o.get(N("S")) === N("JavaScript") || o.get(N("Type")) === N("Sig") || o.has(N("ByteRange")));
+  const hidden = ["AA", "AF", "EF", "JS", "Metadata", "PieceInfo", "SV"].map((k) => N(k));
+  const lists = nameLists(doc);
   // They can hang from any object: pages, fields, annotations, pictures, a chain of actions.
   const clean = (o: PDFObject) => {
-    if (o instanceof PDFArray) for (let i = o.size() - 1; i >= 0; i--) isScript(value(o.get(i))) ? o.remove(i) : clean(o.get(i));
+    if (o instanceof PDFArray) for (let i = o.size() - 1; i >= 0; i--) isHidden(value(o.get(i))) ? o.remove(i) : clean(o.get(i));
     const dict = o instanceof PDFStream ? o.dict : o;
     if (!(dict instanceof PDFDict)) return;
     for (const [k, v] of dict.entries()) {
-      const target = value(v);
-      // A font may happen to be called "AA" in a page's resources.
-      const font = target instanceof PDFDict && target.get(N("Type")) === N("Font");
-      if ((hidden.includes(k) && !font) || isScript(target)) dict.delete(k);
+      if ((hidden.includes(k) && !lists.has(dict)) || isHidden(value(v))) dict.delete(k);
       else clean(v);
     }
   };
   for (const [, o] of doc.context.enumerateIndirectObjects()) clean(o);
+  // Attached files go with their pop-up note and what the accessibility tags say of them.
+  const isFile = (o: PDFObject | undefined) => o instanceof PDFDict && o.get(N("Subtype")) === N("FileAttachment");
+  const gone = new Set<PDFObject>();
+  for (const [ref, o] of doc.context.enumerateIndirectObjects()) if (isFile(o) || (o instanceof PDFDict && o.get(N("Subtype")) === N("Popup") && isFile(o.lookup(N("Parent"))))) gone.add(ref);
   for (const page of doc.getPages()) {
-    const annots = page.node.Annots();
-    for (let i = (annots?.size() ?? 0) - 1; i >= 0; i--) {
-      const a = annots!.lookup(i);
-      if (!(a instanceof PDFDict)) continue;
-      const kind = a.get(N("Subtype"));
-      if (kind === N("FileAttachment")) annots!.remove(i);
-      else if (kind !== N("Widget")) a.delete(N("T")); // who wrote the comment; on a field it is the field's name
+    for (const a of page.node.Annots()?.asArray() ?? []) {
+      const annot = value(a);
+      if (isFile(annot)) gone.add(a);
+      else if (annot instanceof PDFDict && annot.get(N("Subtype")) !== N("Widget")) annot.delete(N("T")); // who wrote the comment; on a field it is the field's name
     }
   }
+  if (gone.size) {
+    scrubTags(doc, () => false, gone, new Set());
+    for (const o of gone) if (o instanceof PDFRef) doc.context.delete(o);
+    forget(doc, gone);
+  }
+  cleanJpegs(doc);
 }
 
 // The bookmark panel trims what it shows, and readers leave control characters out.
