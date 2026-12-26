@@ -138,9 +138,12 @@ export function PdfPage(props: Props) {
           {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
           <PageText page={page} viewport={vp} words={words} selectable={tool.kind === "select"} query={query} active={activeMatch} />
           <PageAnnotations page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
-          {fields.map((f, i) => (
-            <FieldInput key={i} preview={f.readOnly && values(f) !== f.initial} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
-          ))}
+          {/* With a tool in hand a click on a field is for the page. */}
+          <div className={cn(tool.kind !== "select" && "pointer-events-none")}>
+            {fields.map((f, i) => (
+              <FieldInput key={i} preview={f.readOnly && values(f) !== f.initial} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
+            ))}
+          </div>
           {stamps.map((s) => (
             <div key={s.id} className="pointer-events-none absolute" style={textStyle(s, scale)}>
               {s.text}
@@ -379,7 +382,7 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
   const [x1, y1] = vp.convertToViewportPoint(f.rect[0], f.rect[1]);
   const [x2, y2] = vp.convertToViewportPoint(f.rect[2], f.rect[3]);
   const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
-  const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
+  const cls = "absolute rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
   const listSize = Math.min(fontSize, (style.height / Math.max(1, f.options.length)) * 0.75);
   // pdf.js already paints read-only text fields from their appearance: an overlay is needed only for a value an assistant wrote.

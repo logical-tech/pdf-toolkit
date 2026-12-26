@@ -1,4 +1,4 @@
-import { pageProxy, viewportOf, type Item, type OcrWords, type Source, type Work } from "@/lib/document";
+import { pageProxy, viewportOf, type FieldValue, type Item, type OcrWords, type Source, type Work } from "@/lib/document";
 import { t } from "./i18n.ts";
 
 export type RedactBox = Extract<Item, { kind: "rect" }>;
@@ -76,9 +76,20 @@ export function joinWords(words: OcrWords) {
 export const isRedacted = (items: Item[], box: RedactBox) =>
   items.some((i) => i.kind === "rect" && i.style === "redact" && i.page === box.page && i.x < box.x + 0.5 && i.y < box.y + 0.5 && i.x + i.w > box.x + box.w - 0.5 && i.y + i.h > box.y + box.h - 0.5);
 
+// What a form field shows, one text for each entry: a typed value, the choice of a menu, every row of a list. An entry can be saved
+// under another name than the one on the page.
+function fieldEntries(a: any, edit: FieldValue | undefined): string[][] {
+  const values = [edit ?? a.fieldValue].flat().filter((v) => typeof v === "string" && v) as string[];
+  if (a.fieldType === "Tx") return values.map((v) => [v]);
+  if (a.fieldType !== "Ch") return [];
+  const options: [string, string][] = (a.options ?? []).map((o: any) => [o.displayValue, o.exportValue]);
+  const typed = values.filter((v) => !options.some((o) => o.includes(v))).map((v) => [v]);
+  return [...options.filter((o) => !a.combo || o.some((v) => values.includes(v))), ...typed];
+}
+
 export type Redactions = { boxes: RedactBox[]; found: number; /** Some words come from OCR, which can misread. */ read: boolean; /** Pages with nothing to search. */ unread: number };
 
-// Black boxes over every match, in the text layer and in the words read by OCR.
+// Black boxes over every match, in the text layer, in the form fields and in the words read by OCR.
 // shortcut: where a match starts inside a text run is measured with the run's CSS font family, not the embedded font; reviewed by eye.
 export async function redactionsFor(sources: Source[], work: Work, query: string, patterns: Pattern[]): Promise<Redactions> {
   const made: RedactBox[] = [];
@@ -105,6 +116,20 @@ export async function redactionsFor(sources: Source[], work: Work, query: string
         const ys = corners.map((p) => p[1]);
         made.push(box(ref.id, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
       }
+    }
+    // Hidden fields too: they become text of the page like the others.
+    for (const a of (await page.getAnnotations({ intent: "any" })) as any[]) {
+      if (a.subtype !== "Widget") continue;
+      const edit = ref.source === sources[0].id ? work.edits[a.fieldName] : undefined;
+      const count = (entry: string) => {
+        const lines = entry.replace(/\r\n?/g, "\n");
+        return findRanges(lines.replace(/\n/g, " "), query, patterns, lines).length;
+      };
+      const hits = fieldEntries(a, edit).reduce((n, names) => n + Math.max(...names.map(count)), 0);
+      if (!hits) continue;
+      found += hits;
+      const [[x1, y1], [x2, y2]] = [vp.convertToViewportPoint(a.rect[0], a.rect[1]), vp.convertToViewportPoint(a.rect[2], a.rect[3])];
+      made.push(box(ref.id, Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)));
     }
     const words = work.ocr[ref.id];
     if (words) read = true;
