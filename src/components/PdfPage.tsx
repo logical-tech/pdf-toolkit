@@ -91,6 +91,7 @@ export function PdfPage(props: Props) {
       const [w, h] = SHAPE_SIZE[tool.shape];
       onAdd({ ...base, kind: "shape", shape: tool.shape, x: x - w / 2, y: y - h / 2, w, h, color: "#c62828", width: 2 });
     } else if (tool.kind === "note") {
+      e.preventDefault(); // keep focus on the new comment
       onAdd({ ...base, kind: "note", x: x - NOTE_SIZE / 2, y: y - NOTE_SIZE / 2, text: "" });
     } else if (tool.kind === "field") {
       const [w, h] = tool.field === "checkbox" ? [14, 14] : [160, 22];
@@ -264,6 +265,9 @@ function Stepper({ label, value, min, max, step = 1, onChange }: { label: string
   );
 }
 
+// Unlike autoFocus, leaves the page where it is. Outside the component so that it runs once, when the comment is selected.
+const focusInPlace = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
+
 function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; scale: number; pageHeight: number; onChange: (p: Partial<Item>) => void; onRemove: () => void }) {
   const b = bounds(item);
   const tall = item.kind === "note" ? 120 : 44;
@@ -298,7 +302,7 @@ function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; 
         {item.kind === "note" && (
           <>
             <textarea
-              autoFocus
+              ref={focusInPlace}
               aria-label={t("Testo del commento")}
               placeholder={t("Scrivi un commento…")}
               value={item.text}
