@@ -16,6 +16,7 @@ import {
   PDFRawStream,
   PDFRef,
   PDFStream,
+  PDFString,
   PDFTextField,
   StandardFonts,
   decodePDFRawStream,
@@ -44,6 +45,7 @@ import {
   type Work,
 } from "@/lib/document";
 import { compressJpegs, pageToPng } from "@/lib/tools";
+import { t } from "@/lib/i18n";
 
 const N = PDFName.of;
 
@@ -165,6 +167,100 @@ function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFO
   return seen;
 }
 
+// The page each named destination opens, by name. Names of removed pages, often a heading, are deleted along the way.
+function namedPages(doc: PDFDocument, keep: Set<string>): Map<string, string> {
+  const pages = new Map<string, string>();
+  const stays = (name: string, value: PDFObject | undefined) => {
+    const page = destPage(value);
+    if (page) pages.set(name, page);
+    return !page || keep.has(page);
+  };
+  const old = doc.catalog.lookup(N("Dests"));
+  if (old instanceof PDFDict) for (const k of old.keys()) if (!stays(k.decodeText(), old.lookup(k))) old.delete(k);
+  // Returns the first and last name left under a node of the tree, null when none is.
+  const walk = (node: PDFObject | undefined): [PDFObject, PDFObject] | null => {
+    if (!(node instanceof PDFDict)) return null;
+    const [names, kids] = [node.lookup(N("Names")), node.lookup(N("Kids"))];
+    const left: PDFObject[] = [];
+    if (names instanceof PDFArray) {
+      const pairs: PDFObject[] = [];
+      for (let i = 0; i + 1 < names.size(); i += 2) if (stays(textOf(names.lookup(i)), names.lookup(i + 1))) pairs.push(names.get(i), names.get(i + 1)), left.push(names.get(i));
+      node.set(N("Names"), doc.context.obj(pairs));
+    }
+    if (kids instanceof PDFArray)
+      node.set(N("Kids"), doc.context.obj(kids.asArray().filter((k) => {
+        const limits = walk(k instanceof PDFRef ? doc.context.lookup(k) : k);
+        if (limits) left.push(...limits);
+        return limits;
+      })));
+    if (!left.length) return null;
+    const limits: [PDFObject, PDFObject] = [left[0], left[left.length - 1]];
+    if (node.has(N("Limits"))) node.set(N("Limits"), doc.context.obj(limits));
+    return limits;
+  };
+  walk(doc.catalog.lookupMaybe(N("Names"), PDFDict)?.lookup(N("Dests")));
+  return pages;
+}
+
+const textOf = (o: PDFObject | undefined) => (o instanceof PDFString || o instanceof PDFHexString || o instanceof PDFName ? o.decodeText() : "");
+// The tag of the page an explicit destination opens; named destinations may wrap it in a dictionary.
+function destPage(dest: PDFObject | undefined): string | undefined {
+  const page = (dest instanceof PDFDict ? dest.lookupMaybe(N("D"), PDFArray) : dest instanceof PDFArray ? dest : undefined)?.get(0);
+  return page instanceof PDFRef ? page.tag : undefined;
+}
+
+// Bookmarks of removed pages go and their children move up. Those of blacked out pages (tag → position in the saved file)
+// open the new page and lose the title, which usually repeats a heading.
+function pruneOutline(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, number>) {
+  const keep = new Set(kept.map((p) => p.ref.tag));
+  const named = namedPages(doc, keep);
+  const root = doc.catalog.lookup(N("Outlines"));
+  if (!(root instanceof PDFDict)) return;
+  const at = (ref: PDFObject | undefined) => doc.context.lookup(ref) as PDFDict;
+  const seen = new Set<PDFObject>();
+  const link = (parent: PDFDict, ref: PDFObject, kids: PDFRef[]) => {
+    const open = parent === root || (parent.lookupMaybe(N("Count"), PDFNumber)?.asNumber() ?? 0) > 0;
+    kids.forEach((kid, i) => {
+      at(kid).set(N("Parent"), ref);
+      for (const [key, near] of [["Prev", kids[i - 1]], ["Next", kids[i + 1]]] as const) near ? at(kid).set(N(key), near) : at(kid).delete(N(key));
+    });
+    for (const key of ["First", "Last", "Count"]) parent.delete(N(key));
+    if (!kids.length) return;
+    const shown = kids.reduce((n, k) => n + 1 + Math.max(0, at(k).lookupMaybe(N("Count"), PDFNumber)?.asNumber() ?? 0), 0);
+    parent.set(N("First"), kids[0]);
+    parent.set(N("Last"), kids[kids.length - 1]);
+    parent.set(N("Count"), PDFNumber.of(open ? shown : -shown));
+  };
+  const level = (parent: PDFDict): PDFRef[] => {
+    const out: PDFRef[] = [];
+    for (let ref = parent.get(N("First")); ref instanceof PDFRef && !seen.has(ref); ) {
+      seen.add(ref);
+      const item: PDFObject | undefined = doc.context.lookup(ref);
+      if (!(item instanceof PDFDict)) break;
+      const next = item.get(N("Next"));
+      const kids = level(item);
+      const action = item.lookup(N("A"));
+      const dest = item.lookup(N("Dest")) ?? (action instanceof PDFDict && action.get(N("S")) === N("GoTo") ? action.lookup(N("D")) : undefined);
+      const page = destPage(dest) ?? named.get(textOf(dest));
+      const position = page === undefined ? undefined : blacked.get(page);
+      if (position !== undefined) {
+        item.set(N("Title"), PDFHexString.fromText(t("Pagina {n}", { n: position + 1 })));
+        item.set(N("Dest"), doc.context.obj([kept[position].ref, "Fit"]));
+        item.delete(N("A"));
+      }
+      // A heading that opens nothing goes with the last of its children.
+      const goes = page ? position === undefined && !keep.has(page) : !dest && !action && item.has(N("First")) && !kids.length;
+      if (goes) out.push(...kids);
+      else link(item, ref, kids), out.push(ref);
+      ref = next;
+    }
+    return out;
+  };
+  const top = level(root);
+  if (top.length) link(root, doc.catalog.get(N("Outlines"))!, top);
+  else doc.catalog.delete(N("Outlines"));
+}
+
 // Lists whose entries can go one by one; in any other array the position counts, so a missing object becomes null.
 const LISTS = ["Annots", "B", "CO", "Fields", "K", "Kids", "OCGs", "OFF", "ON", "Order", "Threads"].map((k) => N(k));
 
@@ -173,12 +269,13 @@ const LISTS = ["Annots", "B", "CO", "Fields", "K", "Kids", "OCGs", "OFF", "ON", 
 // `whole`: every page of every file is in use, so nothing can be left over even though no page is dropped here. A page of an
 // added file that is left out never gets here, but what it shares with its neighbours does.
 // The dropped pages themselves stay as empty shells, since bookmarks, links and the accessibility tree may point at them.
-function stripPages(doc: PDFDocument, kept: PDFPage[], whole: boolean) {
+function stripPages(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, number>, whole: boolean) {
   const ctx = doc.context;
   const keep = new Set(kept.map((p) => p.ref.tag));
   const objects = ctx.enumerateIndirectObjects();
   const dropped = new Map(objects.flatMap(([ref, o]) => (o instanceof PDFPageLeaf && !keep.has(ref.tag) ? [[ref.tag, o] as const] : [])));
   if (!dropped.size && whole) return;
+  pruneOutline(doc, kept, blacked);
 
   const { catalog } = doc;
   const byPage = ["Pages", "StructTreeRoot", "Outlines", "Threads", "OCProperties", "Dests", "AcroForm", "Names"].map((k) => N(k));
@@ -264,6 +361,13 @@ function sanitize(doc: PDFDocument) {
       if (a instanceof PDFDict && action instanceof PDFDict && action.get(N("S")) === N("JavaScript")) a.delete(N("A"));
     }
   }
+}
+
+// The bookmark panel trims what it shows, and readers leave control characters out.
+const plainTitle = (s: string) => s.replace(/[\0-\x1f]/g, "").trim();
+function outlineTitles(doc: PDFDocument): Set<string> {
+  const isItem = (o: PDFObject): o is PDFDict => o instanceof PDFDict && o.has(N("Title")) && o.has(N("Parent"));
+  return new Set(doc.context.enumerateIndirectObjects().flatMap(([, o]) => (isItem(o) ? [plainTitle(textOf(o.lookup(N("Title"))))] : [])));
 }
 
 function writeOutline(doc: PDFDocument, entries: { title: string; page: PDFPage }[]) {
@@ -468,6 +572,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   }
 
   // A black box alone leaves the text underneath copyable: redacted pages are replaced by an image of themselves.
+  const blacked = new Map<string, number>(); // the page a blacked out one replaces → its position
   if (hasRedactions) {
     const snapshot = await getDocument({ data: await doc.save() }).promise;
     for (const [i, ref] of pages.entries()) {
@@ -475,6 +580,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
       const p = await snapshot.getPage(i + 1);
       const { width, height } = p.getViewport({ scale: 1 });
       const img = await doc.embedPng(await pageToPng(p, 2));
+      blacked.set(final[i].ref.tag, i);
       final[i] = PDFPage.create(doc);
       final[i].setSize(width, height);
       final[i].drawImage(img, { x: 0, y: 0, width, height });
@@ -485,7 +591,14 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
 
   if (work.bookmarks) {
     const index = new Map(pages.map((p, i) => [p.id, i]));
-    writeOutline(doc, work.bookmarks.filter((b) => index.has(b.page)).map((b: Bookmark) => ({ title: b.title, page: final[index.get(b.page)!] })));
+    const own = blacked.size ? outlineTitles(doc) : new Set<string>();
+    const black = new Set(blacked.values());
+    const entries = work.bookmarks.flatMap((b: Bookmark) => {
+      const i = index.get(b.page);
+      // On a blacked out page only a title the user typed stays.
+      return i === undefined ? [] : [{ title: black.has(i) && own.has(plainTitle(b.title)) ? t("Pagina {n}", { n: i + 1 }) : b.title, page: final[i] }];
+    });
+    writeOutline(doc, entries);
   }
 
   if (layout !== "original") {
@@ -497,7 +610,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
 
   // Base pages that were deleted, left out of an extract/split, or replaced must not ship.
   const inUse = new Set(pages.map((p) => `${p.source} ${p.index}`));
-  stripPages(doc, final, sources.every((s) => s.pages.every((_, i) => inUse.has(`${s.id} ${i}`))));
+  stripPages(doc, final, blacked, sources.every((s) => s.pages.every((_, i) => inUse.has(`${s.id} ${i}`))));
 
   if (opts.sanitize) sanitize(doc);
   for (const a of work.attachments) await doc.attach(a.bytes, a.name, { creationDate: new Date(), modificationDate: new Date() });

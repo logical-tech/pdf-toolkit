@@ -154,7 +154,7 @@ const crowded: Draw = async (doc) => {
   doc.catalog.set(N("Names"), doc.context.obj({ ...Object.fromEntries((doc.catalog.lookup(N("Names")) as never as { entries(): [PDFName, never][] } | undefined)?.entries().map(([k, v]) => [k.decodeText(), v]) ?? []), Dests: { Names: dests } } as never));
 };
 
-const secrets = (all: string) => [...new Set(all.match(/SEGRETO(?!-bookmark|-dest)[-\w]*/g) ?? [])].sort();
+const secrets = (all: string) => [...new Set(all.match(/SEGRETO[-\w]*/g) ?? [])].sort();
 const kinds = ["image", "graphic", "layer", "value", "link", "note", "reply", "file", "thumb", "xmp", "private", "associated"];
 
 test("no word of a removed page is left anywhere, and the other pages keep theirs", async () => {
@@ -218,4 +218,37 @@ test("the form fields of the pages that stay keep working", async () => {
   const form = (await PDFDocument.load(out)).getForm();
   assert.deepEqual(form.getFields().map((f) => f.getName()).sort(), ["group.TENUTO1", "group.TENUTO3", "plain0", "plain2"]);
   assert.equal(form.getTextField("group.TENUTO3").getText(), "nuovo");
+});
+
+type Outline = { title: string; dest: unknown; items: Outline[] }[];
+/** Titles with the page they open, children in brackets. */
+async function outline(bytes: Uint8Array) {
+  const pdf = await open(bytes);
+  const walk = async (list: Outline): Promise<string[]> => {
+    const out: string[] = [];
+    for (const n of list) {
+      const dest = (typeof n.dest === "string" ? await pdf.getDestination(n.dest) : n.dest) as never[] | null;
+      out.push(`${n.title}>${dest ? (await pdf.getPageIndex(dest[0])) + 1 : "-"}${n.items.length ? `[${await walk(n.items)}]` : ""}`);
+    }
+    return out;
+  };
+  const found = await walk(((await pdf.getOutline()) ?? []) as Outline);
+  await pdf.loadingTask.destroy();
+  return found;
+}
+
+test("bookmarks of removed pages go, their children stay, and blacked out pages lose the title only", async () => {
+  const src = await source("a", crowded);
+  const all = refs(src);
+  const [first, middle, last] = all;
+  assert.deepEqual(await outline(src.bytes), ["TENUTO1-bookmark>1", "SEGRETO-bookmark>2[TENUTO3-bookmark>3]"]);
+  assert.deepEqual(await outline(await exportPdf([src], work([first, last]))), ["TENUTO1-bookmark>1", "TENUTO3-bookmark>2"]);
+  assert.deepEqual(await outline(await exportPdf([src], work([middle]))), ["SEGRETO-bookmark>1"]);
+  assert.deepEqual(await outline(await exportPdf([src], work(all))), await outline(src.bytes));
+  const items = [redact(middle.id)];
+  assert.deepEqual(await outline(await exportPdf([src], work(all, { items }))), ["TENUTO1-bookmark>1", "Pagina 2>2[TENUTO3-bookmark>3]"]);
+  // The panel hands over every bookmark once one is edited: the file's own title still goes, the one typed by the user stays.
+  const list = (title: string) => [{ id: "1", title: "TENUTO1-bookmark", page: first.id }, { id: "2", title, page: middle.id }];
+  assert.deepEqual(await outline(await exportPdf([src], work(all, { items, bookmarks: list("SEGRETO-bookmark") }))), ["TENUTO1-bookmark>1", "Pagina 2>2"]);
+  assert.deepEqual(await outline(await exportPdf([src], work(all, { items, bookmarks: list("Scritto da me") }))), ["TENUTO1-bookmark>1", "Scritto da me>2"]);
 });
