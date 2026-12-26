@@ -42,7 +42,6 @@ const MM = 72 / 25.4;
 
 export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddImages, onExtract, onSplit, onExportImages, onBlank, onDuplicate, onClean, onOcr }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [anchor, setAnchor] = useState<number | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
@@ -50,33 +49,48 @@ export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddIma
   const [cleanOpen, setCleanOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
 
-  // The thumbnail the keyboard is on. `refocus` puts the focus back on it after the list has changed.
-  const [cursor, setCursor] = useState(0);
-  const at = Math.min(cursor, pages.length - 1);
+  // The page the keyboard is on and the one a selection extends from: pages and not positions, which change with every edit and undo.
+  const [cursor, setCursor] = useState("");
+  const [anchor, setAnchor] = useState("");
+  const lastAt = useRef(0);
+  const found = pages.findIndex((p) => p.id === cursor);
+  const at = found < 0 ? Math.min(lastAt.current, pages.length - 1) : found;
   const grid = useRef<HTMLDivElement>(null);
+  // A thumbnail that is moved or removed drops the focus: put it back.
   const refocus = useRef(false);
+  const focused = () => !!grid.current?.contains(document.activeElement);
+  refocus.current ||= focused();
   useLayoutEffect(() => {
-    if (refocus.current) (grid.current!.children[at] as HTMLElement).focus();
+    lastAt.current = at;
+    if (refocus.current && !focused()) (grid.current!.children[at] as HTMLElement).focus();
     refocus.current = false;
   });
 
   const ids = pages.filter((p) => selected.has(p.id)).map((p) => p.id);
 
-  const selectTo = (i: number) => setSelected(new Set(pages.slice(Math.min(anchor ?? i, i), Math.max(anchor ?? i, i) + 1).map((p) => p.id)));
+  const selectTo = (i: number) => {
+    const from = pages.findIndex((p) => p.id === anchor);
+    const ends = [from < 0 ? at : from, i];
+    setSelected(new Set(pages.slice(Math.min(...ends), Math.max(...ends) + 1).map((p) => p.id)));
+  };
   const click = (e: React.MouseEvent, i: number) => {
     const id = pages[i].id;
-    setCursor(i);
-    if (e.shiftKey && anchor !== null) return selectTo(i);
-    setAnchor(i);
+    setCursor(id);
+    if (e.shiftKey && anchor) return selectTo(i);
+    setAnchor(id);
     setSelected((s) => (e.metaKey || e.ctrlKey ? new Set(s.has(id) ? [...s].filter((x) => x !== id) : [...s, id]) : new Set(s.has(id) && s.size === 1 ? [] : [id])));
   };
 
   const rotate = (delta: number) => onPages(pages.map((p) => (selected.has(p.id) ? { ...p, rotation: (p.rotation + delta + 360) % 360 } : p)));
   const remove = () => {
     if (ids.length === pages.length) return void toast(t("Un PDF deve avere almeno una pagina."));
-    refocus.current = grid.current!.contains(document.activeElement);
-    setCursor(pages.findIndex((p) => selected.has(p.id)));
-    onPages(pages.filter((p) => !selected.has(p.id)));
+    const first = pages.findIndex((p) => selected.has(p.id));
+    const left = pages.filter((p) => !selected.has(p.id));
+    const next = left[Math.min(first, left.length - 1)].id;
+    refocus.current = true; // from the button too, which is disabled now
+    setCursor(next);
+    setAnchor(next);
+    onPages(left);
     setSelected(new Set());
   };
 
@@ -95,7 +109,7 @@ export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddIma
     if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
       const id = pages[at].id;
-      setAnchor(at);
+      setAnchor(id);
       return setSelected((s) => new Set(s.has(id) ? [...s].filter((x) => x !== id) : [...s, id]));
     }
     if (!by || e.metaKey || e.ctrlKey) return;
@@ -105,17 +119,15 @@ export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddIma
       const [first, last] = [pages.findIndex(moving), pages.map(moving).lastIndexOf(true)];
       const next = movePages(pages, moving, by < 0 ? Math.max(0, first + by) : Math.min(pages.length, last + 1 + by));
       if (next.every((p, i) => p === pages[i])) return;
-      refocus.current = true;
-      setCursor(next.indexOf(pages[at]));
-      setAnchor(null);
+      setCursor(pages[at].id);
+      setAnchor(pages[at].id);
       return onPages(next);
     }
     const i = at + by;
     if (i < 0 || i >= pages.length) return;
-    setCursor(i);
     thumbs[i].focus();
     if (e.shiftKey) return selectTo(i);
-    setAnchor(i);
+    setAnchor(pages[i].id);
     setSelected(new Set([pages[i].id]));
   };
   useEffect(() => {
@@ -176,6 +188,7 @@ export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddIma
               }}
               onDragEnd={() => (setDragId(null), setDropAt(null))}
               onClick={(e) => click(e, i)}
+              onFocus={() => setCursor(ref.id)}
               className="group relative flex scroll-mt-20 scroll-mb-24 cursor-default flex-col items-center gap-2.5 rounded-[10px] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {dropAt === i && <span className="absolute top-0 -left-[18px] h-full w-[3px] rounded-full bg-ink" />}

@@ -983,7 +983,7 @@ export default function App() {
     save: () => (inWriter ? void saveWriter() : doc && save()),
     saveAs: () => (inWriter ? void saveWriter(true) : doc && setSaveOpen(true)),
     print: () => doc && print(),
-    find: () => doc && setSearch((s) => s ?? { query: "", index: 0 }),
+    find: () => doc && (setView("editor"), setSearch((s) => s ?? { query: "", index: 0 })),
     view: (v) => doc && (setView(v), setSelectedId(null)),
     zoomIn: () => zoom(1),
     zoomOut: () => zoom(-1),
