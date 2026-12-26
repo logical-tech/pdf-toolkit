@@ -674,8 +674,14 @@ export default function App() {
       }
       // The user may be typing: their text goes into the file, and they keep the box they were in.
       const [typing, focused] = [editingId, document.activeElement as HTMLElement | null];
-      await commitTyping();
-      typing ? setEditingId(typing) : focused?.focus({ preventScroll: true });
+      if (typing && focused?.isContentEditable && !focused.innerText.trim()) {
+        // Leaving an empty box removes it, and the next keys would be shortcuts: empty the item instead.
+        if (workRef.current.items.some((i) => i.id === typing && i.kind === "text" && i.text)) update(typing, { text: "" });
+        await new Promise((r) => setTimeout(r));
+      } else {
+        await commitTyping();
+        typing ? setEditingId(typing) : focused?.focus({ preventScroll: true });
+      }
       await overwrite(doc.path, doc, workRef.current);
       return `Salvato in ${doc.path}.`;
     },
