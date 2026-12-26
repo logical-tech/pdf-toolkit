@@ -19,7 +19,7 @@ import {
   type TextItem,
 } from "@/lib/document";
 import { PageCanvas } from "@/components/PageCanvas";
-import { PageLinks, PageText } from "@/components/PageText";
+import { PageAnnotations, PageText } from "@/components/PageText";
 import { BarDivider, FloatBar, ToolButton } from "@/components/Chrome";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -135,7 +135,7 @@ export function PdfPage(props: Props) {
           {/* Only the base PDF has live inputs; other pages keep their widgets drawn in the bitmap. */}
           {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
           <PageText page={page} viewport={vp} selectable={tool.kind === "select"} query={query} active={activeMatch} />
-          <PageLinks page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
+          <PageAnnotations page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
           {fields.map((f, i) => (
             <FieldInput key={i} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
           ))}
