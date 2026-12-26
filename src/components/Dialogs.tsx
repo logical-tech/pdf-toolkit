@@ -115,8 +115,8 @@ export function SaveDialog({
             <OptionRow label={t("Rimuovi dati nascosti")} hint={t("Metadati, script, allegati e info sull'autore")} htmlFor="sanitize">
               <Switch id="sanitize" checked={options.sanitize} onCheckedChange={(v) => set({ sanitize: v })} />
             </OptionRow>
-            <OptionRow label={t("PDF/A per l'archiviazione")} hint={ghostscript ? t("Formato richiesto da PA e conservazione") : t("Richiede Ghostscript: brew install ghostscript")} htmlFor="pdfa">
-              <Switch id="pdfa" disabled={!ghostscript} checked={options.pdfa} onCheckedChange={(v) => set({ pdfa: v })} />
+            <OptionRow label={t("PDF/A per l'archiviazione")} hint={ghostscript ? t("Formato richiesto da PA e conservazione") : t("Usa Ghostscript, un programma separato: potrai installarlo quando salvi")} htmlFor="pdfa">
+              <Switch id="pdfa" checked={options.pdfa} onCheckedChange={(v) => set({ pdfa: v })} />
             </OptionRow>
           </OptionGroup>
 
