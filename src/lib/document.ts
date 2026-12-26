@@ -135,6 +135,19 @@ export function rotateItem(it: Item, page: PDFPageProxy, from: PageRef, to: Page
   return it.kind === "text" || it.kind === "note" ? { ...it, x: cx - w / 2, y: cy - h / 2 } : { ...it, x: cx - nw / 2, y: cy - nh / 2, w: nw, h: nh };
 }
 
+// The work with another page list: what sits on a page that turned turns with it. Recognised words were placed for the
+// old orientation, so they go rather than end up in the wrong place.
+export function withPages(w: Work, sources: Source[], pages: PageRef[]): Work {
+  const before = new Map(w.pages.map((p) => [p.id, p]));
+  const turned = new Map(pages.flatMap((p) => (before.has(p.id) && before.get(p.id)!.rotation !== p.rotation ? [[p.id, p] as const] : [])));
+  return {
+    ...w,
+    pages,
+    items: w.items.map((it) => (turned.has(it.page) ? rotateItem(it, pageProxy(sources, turned.get(it.page)!), before.get(it.page)!, turned.get(it.page)!) : it)),
+    ocr: Object.fromEntries(Object.entries(w.ocr).filter(([id]) => !turned.has(id))),
+  };
+}
+
 export async function loadSource(name: string, bytes: Uint8Array, askPassword: () => Promise<string | null>): Promise<Source | null> {
   let password: string | undefined;
   for (;;) {

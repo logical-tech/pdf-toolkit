@@ -10,6 +10,7 @@ import {
   expandStamps,
   pageProxy,
   viewportOf,
+  withPages,
   type Field,
   type FieldValue,
   type Item,
@@ -309,7 +310,7 @@ export function buildTools(ctx: McpContext): Tool[] {
         const ids = new Set(targets.map((r) => r.id));
         if (a.action === "rotate") {
           const deg = Number(a.degrees ?? 90);
-          ctx.update((w) => ({ ...w, pages: w.pages.map((p) => (ids.has(p.id) ? { ...p, rotation: (((p.rotation + deg) % 360) + 360) % 360 } : p)) }), g);
+          ctx.update((w) => withPages(w, d.sources, w.pages.map((p) => (ids.has(p.id) ? { ...p, rotation: (((p.rotation + deg) % 360) + 360) % 360 } : p))), g);
         } else if (a.action === "delete") {
           if (ids.size >= pages.length) return fail("Non posso eliminare tutte le pagine.");
           ctx.update((w) => ({ ...w, pages: w.pages.filter((p) => !ids.has(p.id)), items: w.items.filter((i) => !ids.has(i.page)) }), g);
@@ -322,7 +323,6 @@ export function buildTools(ctx: McpContext): Tool[] {
             return { ...w, pages: [...rest.slice(0, to - 1), ...w.pages.filter((p) => ids.has(p.id)), ...rest.slice(to - 1)] };
           }, g);
         }
-        void d;
         const total = pages.length + (a.action === "delete" ? -targets.length : a.action === "duplicate" ? targets.length : 0);
         return text(`Fatto: ${a.action} su ${targets.length} pagine. Ora il documento ha ${total} pagine.`);
       },

@@ -85,9 +85,9 @@ import {
   loadSource,
   pageProxy,
   readFields,
-  rotateItem,
   viewportOf,
   visibleSize,
+  withPages,
   type Bookmark,
   type ExportOptions,
   type Field,
@@ -544,20 +544,8 @@ export default function App() {
 
   const setPages = (next: PageRef[]) => {
     if (!doc) return;
-    setWork((w) => {
-      const before = new Map(w.pages.map((p) => [p.id, p]));
-      const after = new Map(next.map((p) => [p.id, p]));
-      const items = w.items.map((it) => {
-        const [a, b] = [before.get(it.page), after.get(it.page)];
-        return a && b && a.rotation !== b.rotation ? rotateItem(it, pageProxy(doc.sources, a), a, b) : it;
-      });
-      // Recognised words were placed for the old orientation: drop them rather than ship misplaced text.
-      const ocr = { ...w.ocr };
-      let dropped = 0;
-      for (const id of Object.keys(ocr)) if (before.get(id)?.rotation !== after.get(id)?.rotation && after.has(id)) (delete ocr[id], dropped++);
-      if (dropped) setTimeout(() => toast(t("Pagina ruotata: riesegui l'OCR su quella pagina")));
-      return { ...w, pages: next, items, ocr };
-    }, "pages");
+    if (next.some((p) => work.ocr[p.id] && work.pages.find((q) => q.id === p.id)?.rotation !== p.rotation)) toast(t("Pagina ruotata: riesegui l'OCR su quella pagina"));
+    setWork((w) => withPages(w, doc.sources, next), "pages");
   };
 
   const insertBlank = async (afterId: string | null) => {

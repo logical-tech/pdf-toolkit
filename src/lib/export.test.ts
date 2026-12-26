@@ -4,7 +4,7 @@ import { inflateSync } from "node:zlib";
 import { test } from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts, degrees } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
-import { DEFAULT_OPTIONS, NO_STAMPS, expandStamps, loadSource, readFields, type Item, type PageRef, type Source, type Work } from "./document.ts";
+import { DEFAULT_OPTIONS, NO_STAMPS, expandStamps, loadSource, readFields, withPages, type Item, type PageRef, type Source, type Work } from "./document.ts";
 import { exportPdf } from "./export.ts";
 
 type Draw = (doc: PDFDocument) => Promise<void> | void;
@@ -106,6 +106,23 @@ test("a signature lands where it was placed, on straight, rotated and cropped pa
   assert.deepEqual(await colours(out, 3, probe(50, 30)), expected);
   const { width, height } = (await (await open(out)).getPage(3)).getViewport({ scale: 1 });
   assert.deepEqual([width, height], [842 - 70, 595 - 40]);
+});
+
+test("what is on a page turns with it", async () => {
+  const src = await source("a", (doc) => void doc.addPage(A4));
+  const [page] = refs(src);
+  const before = work([page], {
+    items: [
+      { id: "f", page: page.id, kind: "image", x: 100, y: 50, w: 60, h: 60, src: redPng() },
+      { ...redact(page.id, 300, 400, 100, 20), kind: "rect", style: "cover" } as Item,
+    ],
+    ocr: { [page.id]: [{ text: "x", x: 1, y: 1, w: 5, h: 5 }] },
+  });
+  const after = withPages(before, [src], [{ ...page, rotation: 90 }]);
+  assert.deepEqual(after.items.map((i) => ("w" in i ? [i.x, i.y, i.w, i.h] : [])), [[842 - 110, 100, 60, 60], [842 - 420, 300, 20, 100]]);
+  assert.deepEqual(after.ocr, {});
+  assert.deepEqual(await colours(await exportPdf([src], after), 1, [[842 - 80, 130], [842 - 80, 170]]), ["red", "white"]);
+  assert.equal(withPages(before, [src], [page]).items[0], before.items[0]);
 });
 
 const formDraw: Draw = async (doc) => {
