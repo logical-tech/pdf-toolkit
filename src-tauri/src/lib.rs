@@ -227,16 +227,18 @@ async fn convert_pdfa(request: Request<'_>) -> Result<Response, String> {
         .map(Response::new)
 }
 
+/// The real path of a file the page may write. The scope knows that one, and does not follow a relative link itself.
+fn authorised(path: PathBuf, is_allowed: impl Fn(&Path) -> bool) -> Result<PathBuf, String> {
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    if is_allowed(&path) { Ok(path) } else { Err(format!("File non autorizzato: {}", path.display())) }
+}
+
 /// Writes a file the user opened or chose in a save dialog. The path is URI encoded because headers are ASCII.
 #[tauri::command]
 async fn save_file(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let header = request.headers().get("path").ok_or("Percorso mancante")?;
     let path = PathBuf::from(&*percent_encoding::percent_decode(header.as_bytes()).decode_utf8().map_err(|e| e.to_string())?);
-    // The scope knows the real path of an allowed file, and does not follow a relative link itself.
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
-    if !app.fs_scope().is_allowed(&path) {
-        return Err(format!("File non autorizzato: {}", path.display()));
-    }
+    let path = authorised(path, |p| app.fs_scope().is_allowed(p))?;
     let bytes = pdf_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || save::save(&path, &bytes))
         .await
@@ -324,6 +326,13 @@ mod tests {
         std::fs::write(&pdf, b"x").unwrap();
         assert_eq!(check_allowed(&pdf), Ok(()));
         let _ = (std::fs::remove_file(txt), std::fs::remove_file(pdf));
+    }
+
+    #[test]
+    fn writes_only_where_the_user_allowed() {
+        let path = std::env::temp_dir().join(format!("pdf-toolkit-{}.pdf", uuid::Uuid::new_v4()));
+        assert_eq!(authorised(path.clone(), |p| p == path), Ok(path.clone()));
+        assert!(authorised(path.with_extension("txt"), |p| p == path).unwrap_err().starts_with("File non autorizzato"));
     }
 
     #[test]
