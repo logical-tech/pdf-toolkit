@@ -136,7 +136,6 @@ jobs:
         timeout-minutes: 10
         run: |
           case $RUNNER_OS in
-            macOS) brew uninstall --ignore-dependencies ghostscript || true ;;
             Linux) sudo apt-get update; sudo apt-get remove -y ghostscript || true; sudo apt-get install -y pkexec || sudo apt-get install -y policykit-1 ;;
             Windows) pwsh -Command '
               Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -match "Visual C\+\+ .*Redistributable \(x64\)" -and $_.QuietUninstallString } | ForEach-Object {
@@ -146,6 +145,7 @@ jobs:
                 if (Test-Path $path) { Rename-Item $path "$dll.old" -ErrorAction Stop } }' ;;
           esac
       - name: Install Ghostscript, convert to PDF/A, remove it
+        if: runner.os != 'macOS' # see ghostscript-mac
         timeout-minutes: 10
         run: ${{ matrix.platform == 'ubuntu-22.04' && 'sudo' || '' }} ./gs-test.exe --ignored --nocapture for_real
 
@@ -161,3 +161,16 @@ jobs:
             ${{ matrix.bundle }}/appimage/*.AppImage
             ${{ matrix.bundle }}/deb/*.deb
             ${{ matrix.bundle }}/rpm/*.rpm
+
+  # Homebrew has no ready packages for Intel Macs and builds Ghostscript and 30 libraries from source, which takes too long here.
+  ghostscript-mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: brew uninstall --ignore-dependencies ghostscript || true
+      - name: Install Ghostscript, convert to PDF/A, remove it
+        run: cargo test --locked --lib --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture for_real

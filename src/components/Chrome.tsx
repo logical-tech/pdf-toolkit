@@ -60,8 +60,8 @@ export function ToolButton({ label, shortcut, active, disabled, onClick, childre
   );
 }
 
-// Segmented control whose highlight slides between equal-width options.
-export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string; icon?: ReactNode }[]; onChange: (v: T) => void }) {
+// Segmented control whose highlight slides between equal-width options. In a small window, or with `iconsOnly`, options with an icon show just that.
+export function Segmented<T extends string>({ value, options, onChange, iconsOnly }: { iconsOnly?: boolean; value: T; options: { value: T; label: string; icon?: ReactNode }[]; onChange: (v: T) => void }) {
   const index = options.findIndex((o) => o.value === value);
   return (
     <div role="tablist" className="relative grid rounded-full bg-secondary p-0.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
@@ -75,6 +75,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
           key={o.value}
           role="tab"
           aria-selected={o.value === value}
+          title={o.icon ? o.label : undefined}
           onClick={() => onChange(o.value)}
           className={cn(
             "relative z-10 inline-flex h-7 items-center justify-center gap-1.5 px-3 text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring rounded-full",
@@ -83,7 +84,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
           )}
         >
           {o.icon}
-          {o.label}
+          <span className={cn(o.icon && (iconsOnly ? "sr-only" : "max-[1160px]:sr-only"))}>{o.label}</span>
         </button>
       ))}
     </div>

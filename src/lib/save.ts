@@ -1,9 +1,13 @@
 import { convertPdfa } from "@/lib/desktop";
-import { expandStamps, type ExportOptions, type PageRef, type Source, type Work } from "@/lib/document";
+import { DEFAULT_OPTIONS, expandStamps, type ExportOptions, type PageRef, type Source, type Work } from "@/lib/document";
 import { writeFile } from "@/lib/io";
 
 // What "Salva" must reproduce when it rewrites the file: the protection it had, or the one "Salva come" gave it.
 export type Protection = Pick<ExportOptions, "password" | "restrict" | "pdfa">;
+/** Whether to show the options before saving a copy: the file had a protection, or something is set. */
+export const needsOptions = (protection: Protection, options: ExportOptions) =>
+  !!protection.password || !!protection.restrict || JSON.stringify({ ...options, title: "", author: "" }) !== JSON.stringify(DEFAULT_OPTIONS);
+
 type Doc = { name: string; sources: Source[]; protection: Protection };
 
 // Every output goes through exportPdf so edits, stamps and options are applied the same way.

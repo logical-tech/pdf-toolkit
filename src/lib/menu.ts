@@ -26,6 +26,7 @@ export type MenuActions = {
   toggleStamps: () => void;
   settings: () => void;
   task: (k: Task) => void;
+  tool: (key: string) => void;
   signatures: () => void;
   batch: () => void;
   tour: () => void;
@@ -34,7 +35,7 @@ export type MenuActions = {
 // The native menu bar (HIG: every command reachable from it). Actions read through a getter so the menu,
 // built once per document state, always calls the current handlers.
 // `hasDoc`: a PDF is open in the PDF editor; `canSave`: whatever is on screen (PDF or document) can be saved.
-export async function installMenu(get: () => MenuActions, state: { hasDoc: boolean; canSave: boolean; recent: Recent[] }) {
+export async function installMenu(get: () => MenuActions, state: { hasDoc: boolean; canSave: boolean; recent: Recent[]; tools: { key: string; label: string }[] }) {
   if (!isTauri()) return;
   const item = (text: string, action: (a: MenuActions) => void, accelerator?: string, enabled = true) =>
     MenuItem.new({ text, accelerator, enabled, action: () => action(get()) });
@@ -123,7 +124,12 @@ export async function installMenu(get: () => MenuActions, state: { hasDoc: boole
 
   const actions = await Submenu.new({
     text: t("Azioni"),
-    items: [...(await Promise.all(TASKS.map((x) => item(`${x.title}…`, (a) => a.task(x.task))))), await sep(), await item(t("Più file insieme…"), (a) => a.batch())],
+    items: [...(await Promise.all(TASKS.map((x) => item(`${x.task === "ocr" ? t("Rendi ricercabile (OCR)") : x.title}…`, (a) => a.task(x.task))))), await sep(), await item(t("Più file insieme…"), (a) => a.batch())],
+  });
+
+  const tools = await Submenu.new({
+    text: t("Strumenti"),
+    items: await Promise.all(state.tools.map((x) => item(x.label, (a) => a.tool(x.key), undefined, doc))),
   });
 
   const windowMenu = await Submenu.new({
@@ -133,8 +139,10 @@ export async function installMenu(get: () => MenuActions, state: { hasDoc: boole
 
   const help = await Submenu.new({ text: t("Aiuto"), items: [await item(t("Tour dell'app"), (a) => a.tour())] });
 
-  const menu = await Menu.new({ items: [app, file, edit, view, actions, windowMenu, help] });
+  const menu = await Menu.new({ items: [app, file, edit, view, tools, actions, windowMenu, help] });
   await menu.setAsAppMenu();
+  // Its search field finds a command by name in every menu, whatever language the system uses.
+  if (/Mac/.test(navigator.userAgent)) await help.setAsHelpMenuForNSApp();
 }
 
 // Undo/redo from the menu: inside a text field defer to the field's own history.

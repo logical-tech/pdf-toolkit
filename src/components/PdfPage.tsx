@@ -17,9 +17,10 @@ import {
   type RectStyle,
   type ShapeKind,
   type TextItem,
+  type OcrWords,
 } from "@/lib/document";
 import { PageCanvas } from "@/components/PageCanvas";
-import { PageLinks, PageText } from "@/components/PageText";
+import { PageAnnotations, PageText } from "@/components/PageText";
 import { BarDivider, FloatBar, ToolButton } from "@/components/Chrome";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -47,6 +48,7 @@ type Props = {
   tool: Tool;
   selectedId: string | null;
   editingId: string | null;
+  words?: OcrWords;
   query: string;
   activeMatch: number | null;
   nextFieldName: () => string;
@@ -62,7 +64,7 @@ type Props = {
 const SHAPE_SIZE: Record<Exclude<ShapeKind, "ink">, [number, number]> = { line: [120, 12], arrow: [120, 16], rect: [120, 80], ellipse: [120, 80] };
 
 export function PdfPage(props: Props) {
-  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
+  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, words, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
   const vp = viewportOf(page, pageRef, scale);
   const crop = cropOf(pageRef);
   const selected = items.find((it) => it.id === selectedId);
@@ -134,11 +136,14 @@ export function PdfPage(props: Props) {
         >
           {/* Only the base PDF has live inputs; other pages keep their widgets drawn in the bitmap. */}
           {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
-          <PageText page={page} viewport={vp} selectable={tool.kind === "select"} query={query} active={activeMatch} />
-          <PageLinks page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
-          {fields.map((f, i) => (
-            <FieldInput key={i} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
-          ))}
+          <PageText page={page} viewport={vp} words={words} selectable={tool.kind === "select"} query={query} active={activeMatch} />
+          <PageAnnotations page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
+          {/* With a tool in hand a click on a field is for the page. */}
+          <div className={cn(tool.kind !== "select" && "pointer-events-none")}>
+            {fields.map((f, i) => (
+              <FieldInput key={i} preview={f.readOnly && values(f) !== f.initial} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
+            ))}
+          </div>
           {stamps.map((s) => (
             <div key={s.id} className="pointer-events-none absolute" style={textStyle(s, scale)}>
               {s.text}
@@ -168,6 +173,29 @@ export function PdfPage(props: Props) {
         </div>
       </div>
     </>
+  );
+}
+
+const ignore = () => {};
+type PreviewProps = Pick<Props, "pageRef" | "page" | "scale" | "items" | "stamps" | "fields" | "values">;
+
+/** The page as it will be saved, to look at only: what the editor adds is drawn over the bitmap, like in `PdfPage`. */
+export function PagePreview({ pageRef, page, scale, items, stamps, fields, values }: PreviewProps) {
+  const vp = viewportOf(page, pageRef, scale);
+  const crop = cropOf(pageRef);
+  return (
+    <div inert className="absolute" style={{ left: -crop.left * scale, top: -crop.top * scale, width: vp.width, height: vp.height }}>
+      <PageCanvas page={page} viewport={vp} />
+      {fields.map((f, i) => values(f) !== f.initial && <FieldInput key={i} preview field={f} value={values(f)} vp={vp} scale={scale} onChange={ignore} />)}
+      {stamps.map((s) => (
+        <div key={s.id} className="absolute" style={textStyle(s, scale)}>
+          {s.text}
+        </div>
+      ))}
+      {items.map((it) => (
+        <OverlayItem key={it.id} item={it} scale={scale} selected={false} editing={false} onSelect={ignore} onEdit={ignore} onChange={ignore} onRemove={ignore} />
+      ))}
+    </div>
   );
 }
 
@@ -349,12 +377,16 @@ function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; 
   );
 }
 
-function FieldInput({ field: f, value, vp, scale, onChange }: { field: Field; value: FieldValue; vp: PageViewport; scale: number; onChange: (v: FieldValue) => void }) {
+// `preview` covers the old value in the bitmap but not the field's border.
+function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview?: boolean; field: Field; value: FieldValue; vp: PageViewport; scale: number; onChange: (v: FieldValue) => void }) {
   const [x1, y1] = vp.convertToViewportPoint(f.rect[0], f.rect[1]);
   const [x2, y2] = vp.convertToViewportPoint(f.rect[2], f.rect[3]);
-  const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
-  const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
+  const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
+  const cls = "absolute rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
+  const listSize = Math.min(fontSize, (style.height / Math.max(1, f.options.length)) * 0.75);
+  // pdf.js already paints read-only text fields from their appearance: an overlay is needed only for a value an assistant wrote.
+  if (f.type === "text" && f.readOnly && value === f.initial) return null;
 
   if (f.type === "checkbox" || f.type === "radio")
     return (
@@ -367,6 +399,45 @@ function FieldInput({ field: f, value, vp, scale, onChange }: { field: Field; va
         checked={f.type === "checkbox" ? !!value : value === f.exportValue}
         onChange={(e) => onChange(f.type === "checkbox" ? e.target.checked : f.exportValue)}
       />
+    );
+  // Native menus and lists do not shrink with the page: a thumbnail shows their text.
+  if (f.type === "choice" && preview) {
+    const chosen = [value].flat().map(String);
+    const label = f.options.find((o) => o.value === chosen[0])?.label ?? chosen[0];
+    return (
+      <div className={cn(cls, "overflow-hidden px-0.5")} style={{ ...style, fontSize: f.multiSelect ? listSize : fontSize, lineHeight: f.multiSelect ? 1.3 : `${style.height}px` }}>
+        {f.multiSelect ? f.options.map((o) => <div key={o.value} className={chosen.includes(o.value) ? "bg-ink/25" : undefined}>{o.label}</div>) : label}
+      </div>
+    );
+  }
+  if (f.type === "choice" && f.multiSelect)
+    return (
+      <select
+        multiple
+        disabled={f.readOnly}
+        className={cn(cls, "overflow-y-auto leading-tight")}
+        style={{ ...style, fontSize: listSize }}
+        value={[value].flat().map(String)}
+        onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
+      >
+        {f.options.map((o) => (
+          <option key={o.value} value={o.value} className="checked:bg-ink/25">
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  // An editable combo box is a text field with the options as suggestions.
+  if (f.type === "choice" && f.editable)
+    return (
+      <>
+        <input list={`opts-${f.name}`} disabled={f.readOnly} className={cn(cls, "px-0.5")} style={{ ...style, fontSize, fontFamily: TEXT_FONT }} value={String(value)} onChange={(e) => onChange(e.target.value)} />
+        <datalist id={`opts-${f.name}`}>
+          {f.options.map((o) => (
+            <option key={o.value} value={o.value} label={o.label === o.value ? undefined : o.label} />
+          ))}
+        </datalist>
+      </>
     );
   if (f.type === "choice")
     return (

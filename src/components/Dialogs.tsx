@@ -136,7 +136,7 @@ export function SaveDialog({
             </OptionRow>
           </OptionGroup>
 
-          <DialogFooter className="pt-2">
+          <DialogFooter className="sticky -bottom-5 -mx-5 -mb-5 border-t border-border bg-popover px-5 py-3.5">
             <Button type="button" variant="ghost" className="h-9 rounded-full px-4" onClick={() => onOpenChange(false)}>
               {t("Annulla")}
             </Button>

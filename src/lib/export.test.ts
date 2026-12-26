@@ -1,5 +1,6 @@
 // What would ruin a document if it broke: every test writes a real PDF, exports it like the app does and reads the result back.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { test } from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts, degrees } from "@cantoo/pdf-lib";
@@ -157,6 +158,121 @@ test("form values are saved in their fields and read back the same", async () =>
   assert.deepEqual(after, { nome: "Città è più", intatto: "resta", si: true, no: false, scelta: dueValue, lista: "verde" });
 });
 
+const sample = async (bytes?: Uint8Array) => (await loadSource("modulo", bytes ?? new Uint8Array(readFileSync(new URL("../../modulo-test-campi.pdf", import.meta.url))), async () => null))!;
+const valuesOf = async (src: Source) => Object.fromEntries((await readFields(src)).map((f) => [f.name, f.initial]));
+
+test("lists with several choices and boxes that take free text keep what was chosen", async () => {
+  const src = await sample();
+  const fields = Object.fromEntries((await readFields(src)).map((f) => [f.name, f]));
+  assert.deepEqual([fields.settore.editable, fields.provincia.editable, fields.servizi.multiSelect], [true, false, true]);
+  assert.deepEqual(fields.servizi.initial, ["Consulenza", "Formazione"]);
+  const out = await exportPdf([src], work(refs(src), { edits: { settore: "Città è più", servizi: ["Installazione", "Manutenzione"], provincia: "Roma" } }));
+  const after = await valuesOf(await sample(out));
+  assert.deepEqual([after.settore, after.servizi, after.provincia, after.numero_pratica], ["Città è più", ["Installazione", "Manutenzione"], "Roma", "PR-2026-00042"]);
+  const emptied = await valuesOf(await sample(await exportPdf([src], work(refs(src), { edits: { settore: "", servizi: [] } }))));
+  assert.deepEqual([emptied.settore, emptied.servizi], ["", []]);
+  const flat = await exportPdf([src], work(refs(src), { edits: { settore: "Artigianato", servizi: ["Installazione", "Manutenzione"] } }), { flatten: true });
+  assert.match((await pageTexts(flat))[0], /Artigianato/);
+});
+
+test("a field keeps only its last value, however many times the file is saved", async () => {
+  let src = await sample();
+  for (const [settore, email] of [["SEGRETO-uno", "SEGRETO-a"], ["SEGRETO-due", "SEGRETO-b"], ["Pubblico", "nuovo@esempio.it"]]) src = await sample(await exportPdf([src], work(refs(src), { edits: { settore, email } })));
+  const found = await everything(src.bytes);
+  assert.doesNotMatch(found, /SEGRETO|mario\.rossi/);
+  assert.match(found, /Pubblico/);
+});
+
+test("a changed field leaves no copy of its old value, not even in its default or on its parent", async () => {
+  const utf = PDFHexString.fromText;
+  const src = await source("modulo", (doc) => {
+    const page = doc.addPage(A4);
+    const form = doc.getForm();
+    for (const [i, name] of ["svuotato", "cambiato", "padre.a", "padre.b", "padre.c"].entries()) {
+      form.createTextField(name).addToPage(page, { x: 50, y: 700 - i * 30, width: 200, height: 20 });
+      const { dict } = form.getTextField(name).acroField;
+      if (i < 2) for (const key of ["V", "DV", "RV"]) dict.set(PDFName.of(key), utf(`SEGRETO-${name}-${key}`));
+      if (i < 2) form.getTextField(name).acroField.getWidgets()[0].dict.set(PDFName.of("DV"), utf("SEGRETO-figlio"));
+      if (name === "padre.c") dict.set(PDFName.of("V"), utf("proprio"));
+    }
+    const parent = form.getTextField("padre.a").acroField.getParent()!.dict;
+    for (const key of ["V", "DV", "RV"]) parent.set(PDFName.of(key), utf(key === "V" ? "ereditato" : `SEGRETO-padre-${key}`));
+  });
+  assert.equal((await valuesOf(src))["padre.a"], "ereditato");
+  const out = await exportPdf([src], work(refs(src), { edits: { svuotato: "", cambiato: "nuovo", "padre.a": "" } }));
+  assert.deepEqual(await valuesOf(await sample(out)), { svuotato: "", cambiato: "nuovo", "padre.a": "", "padre.b": "ereditato", "padre.c": "proprio" });
+  assert.doesNotMatch(await everything(out), /SEGRETO/);
+});
+
+test("Redact Data finds what the fields show, covers them and takes it out of the file", async () => {
+  const src = await source("modulo", async (doc) => {
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage(A4);
+    page.drawText("Mario ZORBAK", { x: 50, y: 780, size: 14, font });
+    const form = doc.getForm();
+    const at = (y: number, height = 20) => ({ x: 50, y, width: 200, height });
+    form.createTextField("nome").setText("Mario Zorbak");
+    form.getTextField("nome").addToPage(page, at(700));
+    const notes = form.createTextField("note");
+    notes.enableMultiline();
+    notes.setText("Mario\nZorbak, poi zorbak");
+    notes.addToPage(page, at(600, 60));
+    const menu = form.createDropdown("menu");
+    menu.setOptions(["Zorbak spa", "Altro"]);
+    menu.addToPage(page, at(560));
+    const list = form.createOptionList("elenco");
+    list.setOptions(["Uno", "Zorbak srl"]);
+    list.addToPage(page, at(480, 60));
+    form.createTextField("telefono").addToPage(page, at(440));
+    form.createTextField("pulito").setText("Resta");
+    form.getTextField("pulito").addToPage(page, at(400));
+    doc.addPage(A4).setRotation(degrees(90));
+    form.getTextField("nome").addToPage(doc.getPage(1), at(700));
+  });
+  const pages = refs(src);
+  const search = (edits: Work["edits"], query: string, ...patterns: Parameters<typeof redactionsFor>[3]) => redactionsFor([src], work(pages, { edits }), query, patterns);
+  assert.equal((await search({}, "zorbak")).found, 6, "page, name on two pages, notes twice, list");
+  assert.equal((await search({}, "mario zorbak")).found, 4, "over the line break of the notes");
+  assert.equal((await search({ nome: "Altro" }, "zorbak")).found, 4, "a changed field is searched as it is now");
+  assert.equal((await search({}, "", "phone")).found, 0);
+  const edits = { menu: "Zorbak spa", telefono: "333 123 4567" };
+  const { boxes, found } = await search(edits, "zorbak", "phone");
+  assert.equal(found, 8);
+  const [, name] = boxes;
+  assert.deepEqual([name.x, name.y, name.w, name.h].map(Math.round), [49, 842 - 721, 203, 23]);
+  const out = await exportPdf([src], work(pages, { edits, items: boxes }));
+  assert.doesNotMatch(await everything(out), /zorbak|333 123/i);
+  // The middle of each field on the first page, then the one left alone, and the field on the turned page.
+  assert.deepEqual(await colours(out, 1, [[240, 132], [240, 212], [240, 272], [240, 332], [240, 392], [240, 432]]), ["black", "black", "black", "black", "black", "white"]);
+  assert.deepEqual(await colours(out, 2, [[710, 240]]), ["black"]);
+});
+
+test("text over several lines fits its field, at a size one can read, also when it grows", async () => {
+  let src = await sample();
+  const { rect } = (await readFields(src)).find((f) => f.name === "note")!;
+  for (const text of ["Consegnare entro venerdì\nSuonare al citofono\nGrazie", `Consegnare ${"molto presto ".repeat(12)}\nGrazie`]) {
+    const pages = work(refs(src), { edits: { note: text } });
+    const flat = await open(await exportPdf([src], pages, { flatten: true }));
+    const items = (await (await flat.getPage(1)).getTextContent()).items.flatMap((it) => ("str" in it && it.str.trim() ? [it] : []));
+    const inside = items.filter(({ transform: [, , , , x, y] }) => x >= rect[0] && x < rect[2] && y > rect[1] && y < rect[3]);
+    assert.equal(inside.map((it) => it.str).join(" ").replace(/\s+/g, " "), text.replace(/\s+/g, " "));
+    for (const it of inside) assert.ok(it.height >= 6 && it.height <= 12 && it.transform[4] + it.width <= rect[2] && it.transform[5] + it.height <= rect[3] + 1, `${it.str} ${it.height}`);
+    src = await sample(await exportPdf([src], pages));
+  }
+});
+
+test("what was filled in goes away with its page, deleted or blacked out", async () => {
+  const [form, extra] = [await sample(), await source("b", texts("Resta"))];
+  const pages = [...refs(form), ...refs(extra)];
+  const edits = { settore: "SEGRETO-libero", nome: "SEGRETO-nome", servizi: ["Manutenzione"] };
+  const cut = await exportPdf([form, extra], work(pages.slice(refs(form).length), { edits }));
+  assert.doesNotMatch(await everything(cut), /SEGRETO|Manutenzione|mario\.rossi/);
+  const items = refs(form).map((p) => redact(p.id, 0, 0, 595, 842));
+  const black = await exportPdf([form, extra], work(pages, { edits, items }));
+  assert.doesNotMatch(await everything(black), /SEGRETO|Manutenzione|mario\.rossi/);
+  assert.deepEqual((await pageTexts(black)).at(-1), "Resta");
+});
+
 test("flattening turns the filled fields into page content", async () => {
   const src = await source("modulo", formDraw);
   const out = await exportPdf([src], work(refs(src), { edits: { nome: "Mario" } }), { flatten: true });
@@ -174,8 +290,10 @@ test("find and redact covers every match, in the page text and in recognised wor
   const src = await source("a", texts("Mario Rossi", "Mario Rossi", ""));
   const pages = refs(src);
   pages[1].rotation = 90;
-  const found = await redactionsFor([src], work(pages, { ocr: { [pages[2].id]: [{ text: "ROSSI", x: 10, y: 20, w: 50, h: 12 }] } }), "rossi", []);
+  const { boxes: found, ...counts } = await redactionsFor([src], work(pages, { ocr: { [pages[2].id]: [{ text: "ROSSI", x: 10, y: 20, w: 50, h: 12 }] } }), "rossi", []);
   assert.deepEqual(found.map((i) => i.page), pages.map((p) => p.id));
+  assert.deepEqual(counts, { found: 3, read: true, unread: 0 });
+  assert.deepEqual(await redactionsFor([src], work(pages), "bianchi", []), { boxes: [], found: 0, read: false, unread: 1 });
   const [straight, turned, scanned] = found.map((i) => ("w" in i ? [i.x, i.y, i.w, i.h] : []));
   // "Mario " is about 41 points wide at size 14, "Rossi" about 36; the baseline is 62 points from the top.
   assert.ok(straight[0] > 85 && straight[0] < 93 && straight[0] + straight[2] >= 124 && straight[1] < 52 && straight[1] + straight[3] > 64, `${straight}`);

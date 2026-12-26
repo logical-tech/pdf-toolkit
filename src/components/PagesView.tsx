@@ -1,18 +1,20 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDownUp, Copy, Crop as CropIcon, Eraser, FileImage, FilePlus2, FileText, Images, MoreHorizontal, RotateCcw, RotateCw, ScanText, Scissors, SquareDashedMousePointer, StickyNote, Trash2, FileOutput } from "lucide-react";
 import { TextMorph } from "torph/react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { BarDivider, FloatBar, ToolButton } from "@/components/Chrome";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PageCanvas } from "@/components/PageCanvas";
-import { cropOf, movePages, pageProxy, viewportOf, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
+import { PagePreview } from "@/components/PdfPage";
+import { cropOf, movePages, pageProxy, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { OptionGroup, OptionRow } from "@/components/Chrome";
 import { isBlankPage } from "@/lib/tools";
 import { everyN, parseRanges } from "@/lib/tools";
+import { editableFocused } from "@/lib/menu";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 
@@ -21,6 +23,8 @@ const THUMB_W = 200;
 type Props = {
   sources: Source[];
   pages: PageRef[];
+  /** What the editor added to a page. */
+  content: (ref: PageRef) => Pick<React.ComponentProps<typeof PagePreview>, "items" | "stamps" | "fields" | "values">;
   onPages: (pages: PageRef[]) => void;
   onAddPdf: () => void;
   onAddImages: () => void;
@@ -36,9 +40,8 @@ type Props = {
 export type CleanOptions = { deskew: boolean; grayscale: boolean; whiten: boolean };
 const MM = 72 / 25.4;
 
-export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onExtract, onSplit, onExportImages, onBlank, onDuplicate, onClean, onOcr }: Props) {
+export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddImages, onExtract, onSplit, onExportImages, onBlank, onDuplicate, onClean, onOcr }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [anchor, setAnchor] = useState<number | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
@@ -46,22 +49,48 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
   const [cleanOpen, setCleanOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
 
+  // The page the keyboard is on and the one a selection extends from: pages and not positions, which change with every edit and undo.
+  const [cursor, setCursor] = useState("");
+  const [anchor, setAnchor] = useState("");
+  const lastAt = useRef(0);
+  const found = pages.findIndex((p) => p.id === cursor);
+  const at = found < 0 ? Math.min(lastAt.current, pages.length - 1) : found;
+  const grid = useRef<HTMLDivElement>(null);
+  // A thumbnail that is moved or removed drops the focus: put it back.
+  const refocus = useRef(false);
+  const focused = () => !!grid.current?.contains(document.activeElement);
+  refocus.current ||= focused();
+  useLayoutEffect(() => {
+    lastAt.current = at;
+    if (refocus.current && !focused()) (grid.current!.children[at] as HTMLElement).focus();
+    refocus.current = false;
+  });
+
   const ids = pages.filter((p) => selected.has(p.id)).map((p) => p.id);
 
+  const selectTo = (i: number) => {
+    const from = pages.findIndex((p) => p.id === anchor);
+    const ends = [from < 0 ? at : from, i];
+    setSelected(new Set(pages.slice(Math.min(...ends), Math.max(...ends) + 1).map((p) => p.id)));
+  };
   const click = (e: React.MouseEvent, i: number) => {
     const id = pages[i].id;
-    if (e.shiftKey && anchor !== null) {
-      const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
-      setSelected(new Set(pages.slice(a, b + 1).map((p) => p.id)));
-      return;
-    }
-    setAnchor(i);
+    setCursor(id);
+    if (e.shiftKey && anchor) return selectTo(i);
+    setAnchor(id);
     setSelected((s) => (e.metaKey || e.ctrlKey ? new Set(s.has(id) ? [...s].filter((x) => x !== id) : [...s, id]) : new Set(s.has(id) && s.size === 1 ? [] : [id])));
   };
 
   const rotate = (delta: number) => onPages(pages.map((p) => (selected.has(p.id) ? { ...p, rotation: (p.rotation + delta + 360) % 360 } : p)));
   const remove = () => {
-    onPages(pages.filter((p) => !selected.has(p.id)));
+    if (ids.length === pages.length) return void toast(t("Un PDF deve avere almeno una pagina."));
+    const first = pages.findIndex((p) => selected.has(p.id));
+    const left = pages.filter((p) => !selected.has(p.id));
+    const next = left[Math.min(first, left.length - 1)].id;
+    refocus.current = true; // from the button too, which is disabled now
+    setCursor(next);
+    setAnchor(next);
+    onPages(left);
     setSelected(new Set());
   };
 
@@ -71,6 +100,46 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
     setDragId(null);
     setDropAt(null);
   };
+
+  // Arrows walk the thumbnails and select, with Shift they extend the selection, with Alt they move the pages.
+  const onGridKey = (e: React.KeyboardEvent) => {
+    const thumbs = [...grid.current!.children] as HTMLElement[];
+    const columns = thumbs.filter((el) => el.offsetTop === thumbs[0].offsetTop).length;
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[e.key];
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      const id = pages[at].id;
+      setAnchor(id);
+      return setSelected((s) => new Set(s.has(id) ? [...s].filter((x) => x !== id) : [...s, id]));
+    }
+    if (!by || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    if (e.altKey) {
+      const moving = (p: PageRef) => (selected.has(pages[at].id) ? selected.has(p.id) : p.id === pages[at].id);
+      const [first, last] = [pages.findIndex(moving), pages.map(moving).lastIndexOf(true)];
+      const next = movePages(pages, moving, by < 0 ? Math.max(0, first + by) : Math.min(pages.length, last + 1 + by));
+      if (next.every((p, i) => p === pages[i])) return;
+      setCursor(pages[at].id);
+      setAnchor(pages[at].id);
+      return onPages(next);
+    }
+    const i = at + by;
+    if (i < 0 || i >= pages.length) return;
+    thumbs[i].focus();
+    if (e.shiftKey) return selectTo(i);
+    setAnchor(pages[i].id);
+    setSelected(new Set([pages[i].id]));
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editableFocused() || document.querySelector("[role=dialog], [role=menu]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") (e.preventDefault(), setSelected(new Set(pages.map((p) => p.id))));
+      else if ((e.key === "Delete" || e.key === "Backspace") && ids.length) (e.preventDefault(), remove());
+      else if (e.key === "Escape") setSelected(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   // Actions on "the selection" fall back to every page when nothing is selected.
   const targets = ids.length ? ids : pages.map((p) => p.id);
@@ -87,17 +156,19 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
   const all = selected.size === pages.length;
   return (
     <div className="min-h-full px-10 pt-20 pb-32" onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
-      <div className="grid gap-x-8 gap-y-10" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${THUMB_W + 24}px, 1fr))` }} onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
+      <div ref={grid} role="listbox" aria-multiselectable aria-label={t("Pagine")} onKeyDown={onGridKey} className="grid gap-x-8 gap-y-10" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${THUMB_W + 24}px, 1fr))` }} onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
         {pages.map((ref, i) => {
           const page = pageProxy(sources, ref);
           const unit = visibleSize(page, ref);
           const k = THUMB_W / Math.max(unit.width, unit.height);
-          const vp = viewportOf(page, ref, k);
-          const c = cropOf(ref);
           const isSel = selected.has(ref.id);
           return (
             <div
               key={ref.id}
+              role="option"
+              aria-selected={isSel}
+              aria-label={t("Pagina {n}", { n: i + 1 })}
+              tabIndex={i === at ? 0 : -1}
               draggable
               onDragStart={(e) => {
                 setDragId(ref.id);
@@ -117,7 +188,8 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
               }}
               onDragEnd={() => (setDragId(null), setDropAt(null))}
               onClick={(e) => click(e, i)}
-              className="group relative flex cursor-default flex-col items-center gap-2.5 select-none"
+              onFocus={() => setCursor(ref.id)}
+              className="group relative flex scroll-mt-20 scroll-mb-24 cursor-default flex-col items-center gap-2.5 rounded-[10px] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {dropAt === i && <span className="absolute top-0 -left-[18px] h-full w-[3px] rounded-full bg-ink" />}
               {dropAt === i + 1 && i === pages.length - 1 && <span className="absolute top-0 -right-[18px] h-full w-[3px] rounded-full bg-ink" />}
@@ -130,9 +202,7 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
                   )}
                   style={{ width: unit.width * k, height: unit.height * k }}
                 >
-                  <div className="absolute" style={{ left: -c.left * k, top: -c.top * k, width: vp.width, height: vp.height }}>
-                    <PageCanvas page={page} viewport={vp} />
-                  </div>
+                  <PagePreview pageRef={ref} page={page} scale={k} {...content(ref)} />
                 </div>
               </div>
               <span className={cn("rounded-full px-2 py-0.5 text-xs tabular-nums transition-colors duration-150", isSel ? "bg-ink text-ink-foreground" : "text-muted-foreground")}>{i + 1}</span>
@@ -163,7 +233,7 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
           <ToolButton side="top" label={t("Salva come immagini PNG")} disabled={!ids.length} onClick={() => onExportImages(ids)}>
             <FileImage />
           </ToolButton>
-          <ToolButton side="top" label={t("Elimina pagine")} disabled={!ids.length || ids.length === pages.length} onClick={remove} className="hover:bg-destructive/10 hover:text-destructive">
+          <ToolButton side="top" label={t("Elimina pagine")} shortcut="⌫" disabled={!ids.length} onClick={remove} className="hover:bg-destructive/10 hover:text-destructive">
             <Trash2 />
           </ToolButton>
           <DropdownMenu>

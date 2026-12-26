@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PATTERNS, type Pattern } from "@/lib/redact";
+import type { Item } from "@/lib/document";
+import { isRedacted, PATTERNS, type Pattern, type Redactions } from "@/lib/redact";
 import { Segmented } from "@/components/Chrome";
 import type { Compression } from "@/lib/tools";
 import { t } from "@/lib/i18n";
@@ -33,12 +34,14 @@ type Props = {
   pages: number;
   size: number; // bytes of the opened file(s)
   ocrPages: number;
+  hasFields: boolean;
   signatures: string[];
   onNewSignature: () => void;
   onManageSignatures: () => void;
   canRepeat: boolean;
   onRepeat: () => void;
-  onRedact: (query: string, patterns: Pattern[]) => Promise<{ found: number; pages: number }>;
+  items: Item[];
+  onRedact: (query: string, patterns: Pattern[]) => Promise<Redactions>;
   onPlaceSignature: (src: string) => void;
   onDate: () => void;
   onText: () => void;
@@ -56,10 +59,12 @@ export function TaskPanel(p: Props) {
   const [compressed, setCompressed] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [patterns, setPatterns] = useState<Pattern[]>([]);
-  const [redacted, setRedacted] = useState<{ found: number; pages: number } | null>(null);
+  const [made, setMade] = useState<Redactions | null>(null);
+  // Undoing takes the boxes away, and the message about them with it.
+  const redacted = made && (!made.found || made.boxes.some((b) => isRedacted(p.items, b))) ? made : null;
   const title = TASKS.find((x) => x.task === p.task)!.title;
   const save = (
-    <Button className="h-9 w-full rounded-full" disabled={p.busy} onClick={p.onSave}>
+    <Button type="button" className="h-9 w-full rounded-full" disabled={p.busy} onClick={p.onSave}>
       {p.busy ? <Loader2 className="animate-spin" /> : <FileDown />} {t("Salva PDF…")}
     </Button>
   );
@@ -159,30 +164,50 @@ export function TaskPanel(p: Props) {
       )}
 
       {p.task === "redact" && (
-        <>
+        <form
+          className="flex flex-col gap-5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const button = e.currentTarget.querySelector<HTMLElement>("[type=submit]")!;
+            const made = await p.onRedact(query, patterns);
+            setMade(made);
+            if (made.found) button.focus(); // in the field, ⌘Z would undo the typing instead of the boxes
+          }}
+        >
           <section className="grid gap-3">
             <p className="text-muted-foreground">{t("Copre in nero ogni occorrenza in tutte le pagine. Al salvataggio il contenuto sotto viene eliminato davvero.")}</p>
-            <Input placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setRedacted(null))} />
+            {p.hasFields && <p className="font-medium">{t("Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso.")}</p>}
+            <Input autoFocus aria-label={t("Testo da cercare, es. un nome")} placeholder={t("Testo da cercare, es. un nome")} value={query} onChange={(e) => (setQuery(e.target.value), setMade(null))} />
             <div className="grid gap-2">
               {(Object.keys(PATTERNS) as Pattern[]).map((k) => (
                 <Label key={k}>
-                  <Checkbox checked={patterns.includes(k)} onCheckedChange={(on) => (setPatterns(on ? [...patterns, k] : patterns.filter((x) => x !== k)), setRedacted(null))} />
+                  <Checkbox checked={patterns.includes(k)} onCheckedChange={(on) => (setPatterns(on ? [...patterns, k] : patterns.filter((x) => x !== k)), setMade(null))} />
                   {PATTERNS[k].label}
                 </Label>
               ))}
             </div>
             {redacted && (
-              <p className={redacted.found ? "font-medium" : "text-muted-foreground"}>
-                {redacted.found ? t("Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.", { n: redacted.found, pages: redacted.pages }) : t("Nessuna occorrenza trovata. Le pagine scansionate vanno prima rese ricercabili.")}
-              </p>
+              <div role="status" className="grid gap-2">
+                <p className="font-medium">
+                  {redacted.found
+                    ? t("Oscurate {n} occorrenze in {pages} pagine. Controllale: ⌘Z annulla.", { n: redacted.found, pages: new Set(redacted.boxes.map((b) => b.page)).size })
+                    : t("Nessuna occorrenza trovata.")}
+                </p>
+                {!!redacted.unread && <p className="font-medium">{t("Pagine senza testo, non controllate: {n}. Se sono scansioni, prima rendile ricercabili.", { n: redacted.unread })}</p>}
+                <p className="text-muted-foreground">
+                  {redacted.read
+                    ? t("Nelle scansioni il riconoscimento può sbagliare, e un testo diviso su due righe o scritto in un formato insolito può sfuggire: controlla a occhio.")
+                    : t("Un testo diviso su due righe o scritto in un formato insolito può sfuggire: controlla a occhio.")}
+                </p>
+              </div>
             )}
             {!!redacted?.found && <DoneBar src={barLime} />}
           </section>
-          <Button className="h-9 w-full rounded-full" variant={redacted?.found ? "secondary" : "default"} disabled={p.busy || (!query.trim() && !patterns.length)} onClick={async () => setRedacted(await p.onRedact(query, patterns))}>
+          <Button className="h-9 w-full rounded-full" variant={redacted?.found ? "secondary" : "default"} type="submit" disabled={p.busy || (!query.trim() && !patterns.length)}>
             <EyeOff /> {t("Trova e oscura")}
           </Button>
           {!!redacted?.found && save}
-        </>
+        </form>
       )}
 
       {p.task === "ocr" && (

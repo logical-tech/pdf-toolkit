@@ -20,11 +20,15 @@ import {
   PDFTextField,
   StandardFonts,
   decodePDFRawStream,
+  defaultTextFieldAppearanceProvider,
   degrees,
+  layoutMultilineText,
   rgb,
   type PDFContentStream,
   type PDFFont,
+  type PDFForm,
   type PDFObject,
+  type PDFWidgetAnnotation,
 } from "@cantoo/pdf-lib";
 import type { PDFPageProxy } from "pdfjs-dist";
 import {
@@ -738,6 +742,62 @@ async function relayout(doc: PDFDocument, pages: PDFPage[], layout: Exclude<Layo
   return out;
 }
 
+// A value can sit on a parent and reach several fields. The others get their own copy, then the parent's goes. A default is copied
+// only where it shows, and the copy in formatted text is dropped: readers fall back to the plain value.
+function takeValues(field: PDFDict) {
+  const parent = dictIn(field, "Parent");
+  if (!parent) return;
+  takeValues(parent);
+  const [value, fallback] = [N("V"), N("DV")];
+  for (const key of [value, fallback]) {
+    const inherited = parent.get(key);
+    if (!inherited) continue;
+    for (const kid of listIn(parent, "Kids")?.asArray() ?? []) {
+      const dict = parent.context.lookup(kid);
+      if (dict instanceof PDFDict && !dict.has(value) && !dict.has(key)) dict.set(key, inherited);
+    }
+  }
+  for (const key of [value, fallback, N("RV")]) parent.delete(key);
+}
+
+const FIELD_SIZE = 12;
+
+// The size at which the lines of a text fit in their box, 12 or less. The field's own is kept when it works, unless one line fills
+// the box: that is how pdf-lib writes an automatic size.
+function multilineSize(text: string, own: number, font: PDFFont, widget: PDFWidgetAnnotation, alignment: number) {
+  const { width: w, height: h } = widget.getRectangle();
+  const inset = 2 * ((widget.getBorderStyle()?.getWidth() ?? 0) + 1);
+  const [width, height] = ((widget.getAppearanceCharacteristics()?.getRotation() ?? 0) % 180 ? [h, w] : [w, h]).map((n) => n - inset);
+  const fits = (fontSize: number, least = 1) => {
+    const { lines, lineHeight } = layoutMultilineText(text, { alignment, fontSize, font, bounds: { x: 0, y: 0, width, height } });
+    return (Math.max(lines.length, least) + 0.25) * lineHeight <= height && lines.every((l) => l.width <= width);
+  };
+  if (own && fits(own, 2)) return own;
+  let size = FIELD_SIZE;
+  while (size > 4 && !fits(size)) size -= 0.5;
+  return size;
+}
+
+// Draws the text fields that changed. pdf-lib would write the size it picks in the field, and the next, longer text would not fit.
+function drawTexts(form: PDFForm) {
+  const [font, da] = [form.getDefaultFont(), N("DA")];
+  for (const f of form.getFields()) {
+    if (!(f instanceof PDFTextField) || !f.needsAppearancesUpdate()) continue;
+    const dicts = [f.acroField.dict, ...f.acroField.getWidgets().map((w) => w.dict)];
+    const before = dicts.map((d) => d.get(da));
+    f.updateAppearances(font, (field, widget, font) => {
+      const look = widget.getDefaultAppearance() ?? field.acroField.getDefaultAppearance() ?? "0 g /Helv 0 Tf";
+      if (field.isMultiline()) {
+        const size = /([\d.]+)(\s+Tf)/;
+        const fitting = multilineSize(field.getText() ?? "", Number(size.exec(look)?.[1] ?? 0), font, widget, field.getAlignment());
+        widget.setDefaultAppearance(look.replace(size, `${fitting}$2`));
+      }
+      return defaultTextFieldAppearanceProvider(field, widget, font);
+    });
+    dicts.forEach((d, i) => (before[i] ? d.set(da, before[i]) : d.delete(da)));
+  }
+}
+
 const load = (s: Source) => PDFDocument.load(s.bytes, { password: s.password ?? "" });
 
 function drawOcr(page: PDFPage, words: Work["ocr"][string], font: PDFFont, toPdf: (x: number, y: number) => [number, number], rotate: ReturnType<typeof degrees>, userUnit: number) {
@@ -764,15 +824,21 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   const form = doc.getForm();
   for (const [name, value] of Object.entries(edits)) {
     const f = form.getFieldMaybe(name);
+    if (!f) continue;
+    const field = f.acroField.dict;
+    takeValues(field);
+    for (const key of ["DV", "RV"]) field.delete(N(key));
+    for (const { dict } of f.acroField.getWidgets()) if (dict !== field) for (const key of ["V", "DV", "RV"]) dict.delete(N(key));
     if (f instanceof PDFTextField) f.setText(String(value));
     else if (f instanceof PDFCheckBox) value ? f.check() : f.uncheck();
     else if (f instanceof PDFRadioGroup) value ? f.select(String(value)) : f.clear();
     else if (f instanceof PDFDropdown || f instanceof PDFOptionList) {
       // Write the export value directly: select() takes display labels and turns unknown values into free text.
-      f.acroField.setValues(value ? [PDFHexString.fromText(String(value))] : []);
+      f.acroField.setValues([value].flat().filter((v) => v !== "" && v !== false).map((v) => PDFHexString.fromText(String(v))));
       form.markFieldAsDirty(f.ref);
     }
   }
+  drawTexts(form);
   // Rasterised or re-laid pages lose their widgets, so bake form values into the content first.
   if (flattenAll) form.flatten();
 
@@ -783,7 +849,10 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
     const refs = pages.filter((p) => p.source === src.id);
     if (!refs.length) continue;
     const other = await load(src);
-    if (flattenAll) other.getForm().flatten();
+    if (flattenAll) {
+      drawTexts(other.getForm());
+      other.getForm().flatten();
+    }
     // One copyPages call per source, so fonts and images shared between its pages are copied once.
     const copies = await doc.copyPages(other, refs.map((r) => r.index));
     refs.forEach((r, i) => copied.set(r.id, copies[i]));
@@ -933,6 +1002,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   if (opts.compress) await compressJpegs(doc, opts.compress);
   if (opts.title) doc.setTitle(opts.title);
   if (opts.author) doc.setAuthor(opts.author);
+  form.updateFieldAppearances(); // here and not in save(), or the looks it replaces would stay in the file
   await doc.flush();
   dropUnreachable(doc);
 
@@ -949,5 +1019,5 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
         : undefined,
     });
   }
-  return doc.save();
+  return doc.save({ updateFieldAppearances: false });
 }

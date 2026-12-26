@@ -77,6 +77,7 @@ import { Tour, tourSeen, type TourName } from "@/components/Tour";
 import { PasswordDialog, SaveDialog, StampsPanel } from "@/components/Dialogs";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { SearchBar } from "@/components/SearchBar";
+import { mayClose, openInTurn, type Open } from "@/lib/closing";
 import { SidePanel } from "@/components/SidePanel";
 import { ComparePanel } from "@/components/ComparePanel";
 import {
@@ -104,20 +105,20 @@ import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
-import { type Pattern, redactionsFor } from "@/lib/redact";
+import { isRedacted, joinWords, type Pattern, redactionsFor } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
 import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
 import { clearRecent, compressWithGhostscript, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
-import { checkForUpdate, installUpdate } from "@/lib/update";
+import { checkForUpdate, type Update } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
 import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
-import { build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
+import { needsOptions, build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
 import { cn } from "@/lib/utils";
-import { locale, t } from "@/lib/i18n";
+import { lang, locale, t } from "@/lib/i18n";
 import type { WriterHandle } from "@/writer/api";
 import { parse as parseLptk, saveLptk, saveLptkAs, type LptkFile } from "@/writer/file";
 import { CompanySettings } from "@/writer/company";
@@ -206,6 +207,7 @@ export default function App() {
   const [task, setTask] = useState<Task | null>(null);
   const [search, setSearch] = useState<{ query: string; index: number } | null>(null);
   const [hits, setHits] = useState<{ page: string; k: number }[]>([]);
+  const [unread, setUnread] = useState<string[]>([]); // pages without any text to search
   const [textSel, setTextSel] = useState<{ rects: { page: string; x: number; y: number; w: number; h: number }[]; left: number; top: number; text: string } | null>(null);
   const [compare, setCompare] = useState<Source | null>(null);
   const [recent, setRecent] = useState<Recent[]>(loadRecent);
@@ -223,6 +225,12 @@ export default function App() {
   const marks = useMemo(() => ({ check: markDataUrl("check"), cross: markDataUrl("cross") }), []);
   const baseName = doc ? doc.name.replace(/\.pdf$/i, "") : "";
   const stampItems = useMemo(() => (doc ? expandStamps(work.stamps, work.pages, doc.sources, doc.name) : []), [doc, work.stamps, work.pages]);
+  const pageContent = (ref: PageRef) => ({
+    items: work.items.filter((it) => it.page === ref.id),
+    stamps: stampItems.filter((s) => s.page === ref.id),
+    fields: doc && ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : [],
+    values: (f: Field) => work.edits[f.name] ?? f.initial,
+  });
   const bookmarks = work.bookmarks ?? doc?.outline ?? [];
   const dirty = !!doc && work !== savedWork;
   const writerDirty = !!writer?.file && writer.file !== writer.saved;
@@ -234,11 +242,11 @@ export default function App() {
     (document.activeElement as HTMLElement | null)?.blur();
     await new Promise((r) => setTimeout(r)); // React has rendered it by then
   };
-  const confirmDiscard = async (unsaved?: boolean) => {
+  // What is open, as of the last render: closing asks about each unsaved one and can save it on the spot.
+  const openNow = useRef<Record<"pdf" | "writer", Open>>(null!);
+  const confirmDiscard = async (...closing: ("pdf" | "writer")[]) => {
     await commitTyping();
-    if (!(unsaved ?? (!!doc && workRef.current !== savedWork))) return true;
-    const message = t("Le modifiche non salvate andranno perse. Continuare?");
-    return isTauri() ? ask(message, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(message);
+    return mayClose(closing.map((k) => () => openNow.current[k]), () => toast(t("Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.")));
   };
 
   // A signed .p7m opens as the PDF it wraps; it cannot be saved back in place.
@@ -268,7 +276,8 @@ export default function App() {
         const s = await loadSource(f.name, f.bytes, () => askPassword(f.name));
         if (s) out.push(s);
       } catch (e) {
-        toast.error(t("Impossibile aprire {name}: {error}", { name: raw.name, error: (e as Error).message }));
+        const { name, message } = e as Error;
+        toast.error(t("Impossibile aprire {name}: {error}", { name: raw.name, error: name === "InvalidPDFException" ? t("il file è danneggiato o non è un PDF") : message }));
       }
     }
     if (images.length) out.push((await loadSource(t("Immagini.pdf"), await imagesToPdf(images), async () => null))!);
@@ -302,16 +311,35 @@ export default function App() {
     toast.success(t("{n} pagine aggiunte", { n: srcs.reduce((n, s) => n + s.pages.length, 0) }));
   };
 
+  const adding = !!doc && !inWriter;
   const ingest = async (files: File[]) => {
     const lptk = files.find((f) => /\.lptk$/i.test(f.name));
     if (lptk) return void openFile({ name: lptk.name, bytes: new Uint8Array(await lptk.arrayBuffer()) }).catch((e) => toast.error((e as Error).message));
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    const other = files.find((f) => !isPdf(f) && !images.includes(f));
+    if (other) toast.error(t("«{name}» non è un tipo di file che PDF Toolkit apre: usa PDF, P7M, fatture XML, immagini o documenti .lptk.", { name: other.name }));
+    if (other && files.length === 1) return;
+    // Pages join the PDF on screen; dropped anywhere else, the file opens on its own.
+    if (!adding && !(await confirmDiscard("pdf"))) return;
     const pdfs = await Promise.all(files.filter(isPdf).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
-    const srcs = await toSources(pdfs, files.filter((f) => f.type.startsWith("image/")));
-    doc ? appendSources(srcs) : openSources(srcs);
+    const srcs = await toSources(pdfs, images);
+    if (adding) return appendSources(srcs);
+    if (srcs.length) setMode("pdf");
+    await openSources(srcs);
+  };
+  // "dragover" repeats while files are over the window and nothing reliable says they left, so the notice fades on its own.
+  const [dropping, setDropping] = useState(false);
+  const dropTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!e.dataTransfer.types.includes("Files")) return;
+    setDropping(true);
+    clearTimeout(dropTimer.current);
+    dropTimer.current = setTimeout(() => setDropping(false), 400);
   };
 
   const openWriter = async (next: { file: LptkFile | null; path?: string; name: string; saved: LptkFile | null }) => {
-    if (!(await confirmDiscard(writerDirty))) return false;
+    if (!(await confirmDiscard("writer"))) return false;
     await loadWriter();
     setWriter(next);
     setMode("writer");
@@ -320,19 +348,20 @@ export default function App() {
   };
   // Back to the last save; a document never saved goes away entirely.
   const discardWriter = async () => {
-    if (!(await confirmDiscard(true))) return;
+    const lost = t("Le modifiche non salvate andranno perse. Continuare?");
+    if (!(isTauri() ? await ask(lost, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(lost))) return;
     if (writer?.saved) setWriter((w) => w && { ...w, file: w.saved });
     else (setWriter(null), setMode("pdf"));
   };
   // Closes what is on screen; with nothing else open, the home shows again.
   const closeDocument = async () => {
     if (inWriter) {
-      if (!(await confirmDiscard(writerDirty))) return;
+      if (!(await confirmDiscard("writer"))) return;
       setWriter(null);
       setMode("pdf");
       return;
     }
-    if (!doc || !(await confirmDiscard())) return;
+    if (!doc || !(await confirmDiscard("pdf"))) return;
     doc.sources.forEach((s) => s.pdf.loadingTask.destroy());
     setDoc(null);
     history.reset(EMPTY_WORK);
@@ -353,7 +382,7 @@ export default function App() {
       const parsed = parseLptk(file.bytes);
       return openWriter({ file: parsed, path: file.path, name: file.name.replace(/\.lptk$/i, ""), saved: parsed });
     }
-    if (!file || !(await confirmDiscard())) return false;
+    if (!file || !(await confirmDiscard("pdf"))) return false;
     setMode("pdf");
     const srcs = await toSources([file]);
     await openSources(srcs, file);
@@ -363,10 +392,17 @@ export default function App() {
     const file = await openPdf(true).catch((e) => (toast.error(String(e)), null));
     if (file) await openFile(file).catch((e) => toast.error(String((e as Error).message ?? e)));
   };
-  const openPath = (path: string) =>
-    readPath(path)
-      .then(openFile)
-      .catch((e) => toast.error(String(e)));
+  const openFileNow = useRef(openFile);
+  openFileNow.current = openFile;
+  const openPath = useRef(
+    openInTurn(
+      (path) =>
+        readPath(path)
+          .then((file) => openFileNow.current(file))
+          .catch((e) => (toast.error(String(e)), true)),
+      (path) => toast(t("«{name}» non è stato aperto: aprilo di nuovo quando vuoi.", { name: path.split(/[\\/]/).pop()! })),
+    ),
+  ).current;
   const addPdf = async () => {
     const file = await openPdf().catch((e) => (toast.error(String(e)), null));
     if (file) appendSources(await toSources([file]));
@@ -379,16 +415,20 @@ export default function App() {
   };
 
   const busyRef = useRef(false);
-  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
+  // A job answers false when the user backed out, or a detail to show under `label`.
+  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean | string>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
-    if (!doc || busyRef.current) return;
+    if (!doc || busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     try {
       await commitTyping();
-      if (await job(doc, workRef.current)) toast.success(label);
+      const done = await job(doc, workRef.current);
+      if (done) toast.success(label, { description: done === true ? undefined : done });
+      return !!done;
     } catch (e) {
       toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -407,10 +447,16 @@ export default function App() {
     flashSaved(w);
     return true;
   };
-  const save = () => {
+  const landed = (out: { path: string; name: string }) => {
+    const folder = out.path.split(/[\\/]/).at(-2);
+    return folder ? t("«{name}» nella cartella «{folder}»", { name: out.name, folder }) : out.name;
+  };
+  // Straight to the file chooser; the options come first only when they would change the file, or drop the protection it had.
+  const saveCopy = async () => (doc && needsOptions(doc.protection, options) ? (setSaveOpen(true), false) : saveAs());
+  const save = async () => {
     const path = doc?.path;
-    if (!path) return setSaveOpen(true);
-    run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
+    if (!path) return saveCopy();
+    return run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
   };
   const saveAs = () =>
     run(t("PDF salvato"), async (d, w) => {
@@ -423,7 +469,7 @@ export default function App() {
         setRecent(pushRecent(out.path));
       }
       flashSaved(w);
-      return true;
+      return landed(out);
     });
   // The writer's file is saved as it is in state (kept current by onChange), so edits made during the write stay dirty.
   const saveWriter = async (as = false) => {
@@ -442,13 +488,20 @@ export default function App() {
       return null;
     }
   };
+  openNow.current = {
+    pdf: { key: doc?.sources[0], name: doc?.name ?? "", dirty, save },
+    writer: { key: writer?.path ?? writer?.name, name: writer?.name ?? "", dirty: writerDirty, save: async () => !!(await saveWriter()) },
+  };
   const openPdfBytes = (name: string, bytes: Uint8Array, path?: string) => openFile({ name, bytes, path }).catch((e) => (toast.error(String(e)), false));
   const exportWriterPdf = async (bytes: Uint8Array, name: string) => {
     const out = await savePdfAs(name, bytes).catch((e) => (toast.error(String(e)), null));
     if (out) toast.success(t("PDF esportato"), { action: { label: t("Apri per firmare"), onClick: () => void openPdfBytes(out.name, bytes, out.path || undefined) } });
   };
   const print = () => run(t("Inviato alla stampa"), async (d, w) => (await printPdf(await build(d, w, w.pages, { ...options, password: "", restrict: null })), true));
-  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)))));
+  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => {
+      const out = await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)));
+      return out ? landed(out) : false;
+    });
   const split = (groups: number[][]) =>
     run(t("Creati {n} file", { n: groups.length }), async (d, w) => {
       const files = [];
@@ -482,7 +535,9 @@ export default function App() {
       }, null);
     setEditingId(id);
   };
+  const isRedaction = (i: Item) => i.kind === "rect" && i.style === "redact";
   const add = (item: Item) => {
+    if (isRedaction(item) && hasFields && !work.items.some(isRedaction)) toast(t("Questo PDF ha campi da compilare: nel file oscurato diventeranno testo fisso."));
     setWork((w) => ({ ...w, items: [...w.items, item] }), `add:${item.id}`);
     setSelectedId(item.id);
     if (tool.kind !== "pen") setTool({ kind: "select" });
@@ -503,10 +558,12 @@ export default function App() {
   };
 
   const redactMatches = async (query: string, patterns: Pattern[]) => {
-    if (!doc) return { found: 0, pages: 0 };
-    const made = await redactionsFor(doc.sources, work, query, patterns);
-    if (made.length) setWork((w) => ({ ...w, items: [...w.items, ...made] }), `redact:${made[0].id}`);
-    return { found: made.length, pages: new Set(made.map((m) => m.page)).size };
+    const made = await redactionsFor(doc!.sources, work, query, patterns);
+    setWork((w) => {
+      const missing = made.boxes.filter((b) => !isRedacted(w.items, b));
+      return missing.length ? { ...w, items: [...w.items, ...missing] } : w;
+    }, `redact:${crypto.randomUUID()}`);
+    return made;
   };
 
   const placeImage = async (src: string, width: number, hint: string) => {
@@ -514,8 +571,12 @@ export default function App() {
     img.src = src;
     await img.decode();
     setTool({ kind: "image", src, ratio: img.naturalHeight / img.naturalWidth, width });
-    toast(hint);
+    toast(hint, { id: "place", duration: Infinity });
   };
+  // The hint stays until the image is on the page, or another tool takes over.
+  useEffect(() => {
+    if (tool.kind !== "image") toast.dismiss("place");
+  }, [tool.kind]);
   const pickImage = async () => {
     const [file] = await pickFiles("image/*");
     if (file) placeImage(await imageToPngDataUrl(file), 200, t("Clicca sulla pagina dove vuoi l'immagine"));
@@ -530,8 +591,21 @@ export default function App() {
   const setPages = (next: PageRef[]) => {
     if (!doc) return;
     if (next.some((p) => work.ocr[p.id] && work.pages.find((q) => q.id === p.id)?.rotation !== p.rotation)) toast(t("Pagina ruotata: riesegui l'OCR su quella pagina"));
-    setWork((w) => withPages(w, doc.sources, next), "pages");
+    const gone = work.pages.length - next.length;
+    setWork((w) => withPages(w, doc.sources, next), gone > 0 ? `remove:${next.length}` : "pages");
+    if (gone > 0)
+      setTimeout(() => {
+        const id = toast(gone === 1 ? t("Pagina eliminata") : t("{n} pagine eliminate", { n: gone }), { action: { label: t("Annulla"), onClick: history.undo } });
+        removedPages.current = { id, work: workRef.current };
+      });
   };
+  // The notice's "Annulla" is only right until something else changes.
+  const removedPages = useRef<{ id: string | number; work: Work } | null>(null);
+  useEffect(() => {
+    if (!removedPages.current || removedPages.current.work === work) return;
+    toast.dismiss(removedPages.current.id);
+    removedPages.current = null;
+  }, [work]);
 
   const insertBlank = async (afterId: string | null) => {
     if (!doc) return;
@@ -607,8 +681,7 @@ export default function App() {
   const recognise = (ids: string[]) =>
     run(t("Testo riconosciuto"), async () => {
       const words = await ocrPages(ids);
-      toast(t("{n} parole riconosciute: dopo il salvataggio il testo sarà ricercabile e copiabile", { n: words }));
-      return true;
+      return t("{n} parole riconosciute: dopo il salvataggio il testo sarà ricercabile e copiabile", { n: words });
     });
 
   // An action from the home or the menus: it works on the open PDF, or first asks for one (several, to merge).
@@ -617,7 +690,7 @@ export default function App() {
     if (!doc || inWriter) {
       if (next === "merge") {
         const files = await pickFiles("application/pdf,.pdf,.p7m", true);
-        if (!files.length || !(await confirmDiscard())) return;
+        if (!files.length || !(await confirmDiscard("pdf"))) return;
         const srcs = await toSources(await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
         if (!srcs.length) return;
         await openSources(srcs);
@@ -643,9 +716,10 @@ export default function App() {
         if (!gs) toast.warning(t("Ghostscript non è riuscito a elaborare questo file: salvo la compressione senza."));
         if (gs && gs.length < bytes.length) bytes = gs;
       }
-      if (!(await savePdfAs(t("{name}-compresso.pdf", { name: baseName }), bytes))) return false;
+      const out = await savePdfAs(t("{name}-compresso.pdf", { name: baseName }), bytes);
+      if (!out) return false;
       size = bytes.length;
-      return true;
+      return landed(out);
     });
     return size;
   };
@@ -762,22 +836,26 @@ export default function App() {
   // Search: count matches page by page from the text content, so the counter and the highlights agree.
   const textCache = useRef(new Map<unknown, string[]>());
   useEffect(() => {
-    if (!doc || !search?.query) return setHits([]);
+    if (!doc || !search?.query) return setHits([]), setUnread([]);
     let alive = true;
     const t = setTimeout(async () => {
       const out: { page: string; k: number }[] = [];
+      const silent: string[] = [];
       for (const ref of work.pages) {
         const page = pageProxy(doc.sources, ref);
         if (!textCache.current.has(page)) textCache.current.set(page, (await page.getTextContent()).items.map((i) => ("str" in i ? i.str : "")));
-        findInItems(textCache.current.get(page)!, search.query).forEach((_, k) => out.push({ page: ref.id, k }));
+        const own = textCache.current.get(page)!;
+        const read = joinWords(work.ocr[ref.id] ?? []).text;
+        [...findInItems(own, search.query), ...findInItems([read], search.query)].forEach((_, k) => out.push({ page: ref.id, k }));
+        if (!work.ocr[ref.id] && !own.some((s) => s.trim())) silent.push(ref.id);
       }
-      if (alive) setHits(out);
+      if (alive) (setHits(out), setUnread(silent));
     }, 150);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [doc, work.pages, search?.query]);
+  }, [doc, work.pages, work.ocr, search?.query]);
   const hit = search && hits.length ? hits[Math.min(search.index, hits.length - 1)] : null;
   useEffect(() => {
     if (hit) scrollToPage(hit.page);
@@ -842,11 +920,16 @@ export default function App() {
   const undo = () => (editableFocused() ? document.execCommand("undo") : (setEditingId(null), history.undo()));
   const redo = () => (editableFocused() ? document.execCommand("redo") : (setEditingId(null), history.redo()));
 
-  // Quiet update check shortly after launch; the toast offers the install, Settings shows the details.
+  // Quiet update check shortly after launch; Settings shows what is new and installs it.
+  const [newVersion, setNewVersion] = useState<Update | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
       checkForUpdate()
-        .then((u) => u && toast(t("È disponibile la versione {version}", { version: u.version }), { duration: 10000, action: { label: t("Installa"), onClick: () => installUpdate(u, () => {}).catch((e) => toast.error(String(e))) } }))
+        .then((u) => {
+          if (!u) return;
+          setNewVersion(u);
+          toast(t("È disponibile la versione {version}", { version: u.version }), { duration: Infinity, cancel: { label: t("Più tardi"), onClick: () => {} }, action: { label: t("Vedi le novità"), onClick: () => setSettingsOpen(true) } });
+        })
         .catch(() => {});
     }, 4000);
     return () => clearTimeout(timer);
@@ -858,6 +941,9 @@ export default function App() {
 
   // First launch shows the home tour, the first opened PDF the editor one; each runs once.
   const showEditor = !!doc && !inWriter;
+  const hasFields = !!doc?.fields.length || work.items.some((i) => i.kind === "field");
+  const bothOpen = !!doc && !!writer;
+  const rightPanel = !!doc && (!!task || (stampsOpen && view === "editor"));
   useEffect(() => {
     const name: TourName | null = !doc && !inWriter ? "home" : showEditor && !sigOpen ? "editor" : null;
     if (!name || tour || tourSeen(name)) return;
@@ -889,7 +975,7 @@ export default function App() {
     save: () => (inWriter ? void saveWriter() : doc && save()),
     saveAs: () => (inWriter ? void saveWriter(true) : doc && setSaveOpen(true)),
     print: () => doc && print(),
-    find: () => doc && setSearch((s) => s ?? { query: "", index: 0 }),
+    find: () => doc && (setView("editor"), setSearch((s) => s ?? { query: "", index: 0 })),
     view: (v) => doc && (setView(v), setSelectedId(null)),
     zoomIn: () => zoom(1),
     zoomOut: () => zoom(-1),
@@ -897,23 +983,23 @@ export default function App() {
     togglePanel: () => doc && setPanelOpen((o) => !o),
     toggleStamps: () => doc && (setTask(null), setStampsOpen((o) => !o)),
     task: (k) => void startTask(k),
+    tool: (key) => (setView("editor"), tools.find((x) => x.key === key)!.pick()),
     settings: () => setSettingsOpen(true),
     signatures: () => setSigsOpen(true),
     batch: () => setBatchOpen(true),
     tour: startTour,
   };
   useEffect(() => {
-    installMenu(() => actions.current, { hasDoc: !!doc && !inWriter, canSave: inWriter ? !!writer?.file : !!doc, recent }).catch(() => {});
+    installMenu(() => actions.current, { hasDoc: !!doc && !inWriter, canSave: inWriter ? !!writer?.file : !!doc, recent, tools }).catch(() => {});
   }, [!!doc, inWriter, !!writer?.file, recent]);
   useEffect(() => onOpenedFiles((paths) => actions.current.openRecent(paths[0])), []);
   // Closing the window with unsaved changes asks first.
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty || writerDirty;
+  const closeWindow = useRef(confirmDiscard);
+  closeWindow.current = confirmDiscard;
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
-      await commitTyping();
-      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
+      if (!(await closeWindow.current("pdf", "writer"))) return e.preventDefault();
       const closing = await stopInstallToClose((cancellable) => {
         const title = t("Installazione di Ghostscript");
         if (cancellable) return ask(t("L'installazione è in corso. Se chiudi ora si interrompe."), { title, kind: "warning", okLabel: t("Interrompi e chiudi"), cancelLabel: t("Annulla") });
@@ -995,19 +1081,22 @@ export default function App() {
     <TooltipProvider delay={500}>
       <div
         className="relative h-screen overflow-hidden bg-canvas text-foreground"
-        onDragOver={(e) => e.preventDefault()}
+        onDragOver={dragOver}
         onDrop={(e) => {
           e.preventDefault();
-          if (e.dataTransfer.files.length) ingest([...e.dataTransfer.files]);
+          setDropping(false);
+          if (e.dataTransfer.files.length) ingest([...e.dataTransfer.files]).catch((err) => toast.error(t("Operazione non riuscita: {error}", { error: String((err as Error).message ?? err) })));
         }}
       >
-        <main ref={mainRef} className="canvas-scroll absolute inset-0 overflow-auto">
+        {/* Panels stand beside the pages, not over them; in a small window the left one floats above. */}
+        <main ref={mainRef} className={cn("canvas-scroll absolute inset-0 isolate overflow-auto", rightPanel && "right-[300px]", doc && panelOpen && "min-[1000px]:left-[300px]")}>
           {!doc ? (
             <EmptyState onOpen={open} recent={recent} onRecent={openPath} />
           ) : view === "pages" ? (
             <PagesView
               sources={doc.sources}
               pages={work.pages}
+              content={pageContent}
               onPages={setPages}
               onAddPdf={addPdf}
               onAddImages={addImages}
@@ -1032,13 +1121,11 @@ export default function App() {
                         page={page}
                         scale={scale}
                         drawn={near}
-                        items={work.items.filter((it) => it.page === ref.id)}
-                        stamps={stampItems.filter((s) => s.page === ref.id)}
-                        fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
-                        values={(f) => work.edits[f.name] ?? f.initial}
+                        {...pageContent(ref)}
                         tool={tool}
                         selectedId={selectedId}
                         editingId={editingId}
+                        words={work.ocr[ref.id]}
                         query={search?.query ?? ""}
                         activeMatch={hit?.page === ref.id ? hit.k : null}
                         nextFieldName={nextFieldName}
@@ -1083,7 +1170,7 @@ export default function App() {
           <FloatBar>
             {(doc || inWriter) && (
               <>
-                <div data-tour="home" className="flex">
+                <div data-tour="home" className={cn("flex", bothOpen && "max-[1000px]:hidden")}>
                   <ToolButton label={t("Chiudi e torna alla home")} onClick={closeDocument}>
                     <House />
                   </ToolButton>
@@ -1102,7 +1189,7 @@ export default function App() {
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button data-tour="menu" className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent" />
+                  <button data-tour="menu" className="inline-flex h-8 max-w-56 items-center max-[1160px]:max-w-32 max-[800px]:max-w-24 gap-1.5 rounded-full px-2.5 text-[13px] font-medium outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent" />
                 }
               >
                 <span className="truncate">{inWriter ? writer.name : doc ? doc.name : "PDF Toolkit"}</span>
@@ -1208,7 +1295,7 @@ export default function App() {
                     onClick={() => startTask(k)}
                     className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-foreground/80 outline-none transition-[background-color,color,scale] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:stroke-[1.75]"
                   >
-                    <Icon /> <span className="hidden xl:inline">{title}</span>
+                    <Icon /> <span className={cn("hidden", /de|fr/.test(lang) ? "min-[1400px]:inline" : "xl:inline")}>{title}</span>
                   </button>
                 ))}
                 </div>
@@ -1218,10 +1305,11 @@ export default function App() {
                 </ToolButton>
               </>
             )}
-            {doc && writer && (
+            {bothOpen && (
               <>
                 <BarDivider />
                 <Segmented
+                  iconsOnly
                   value={mode}
                   onChange={setMode}
                   options={[
@@ -1236,6 +1324,7 @@ export default function App() {
                 <BarDivider />
                 <div data-tour="view" className="flex">
                 <Segmented
+                  iconsOnly={bothOpen}
                   value={view}
                   onChange={(v) => (setView(v), setSelectedId(null))}
                   options={[
@@ -1259,15 +1348,17 @@ export default function App() {
                   side="bottom"
                   items={[...TASKS.map(({ task: k, title, icon: Icon }) => ({ label: title, icon: <Icon />, onPick: () => void startTask(k) })), { label: t("Confronta con…"), icon: <GitCompare />, onPick: startCompare }, { label: t("Più file insieme…"), icon: <Layers />, onPick: () => setBatchOpen(true) }]}
                 />
-                <ToolMenu
-                  label={t("Aggiungi")}
-                  icon={<FilePlus2 />}
-                  side="bottom"
-                  items={[
-                    { label: t("Aggiungi PDF…"), icon: <FilePlus2 />, onPick: addPdf },
-                    { label: t("Aggiungi immagini…"), icon: <Images />, onPick: addImages },
-                  ]}
-                />
+                <div className={cn("flex", bothOpen && "max-[1000px]:hidden")}>
+                  <ToolMenu
+                    label={t("Aggiungi")}
+                    icon={<FilePlus2 />}
+                    side="bottom"
+                    items={[
+                      { label: t("Aggiungi PDF…"), icon: <FilePlus2 />, onPick: addPdf },
+                      { label: t("Aggiungi immagini…"), icon: <Images />, onPick: addImages },
+                    ]}
+                  />
+                </div>
                 </div>
               </>
             )}
@@ -1286,24 +1377,24 @@ export default function App() {
                     <Stamp />
                   </ToolButton>
                   <BarDivider />
-                  <ToolButton label={t("Riduci")} shortcut="⌘−" onClick={() => zoom(-1)}>
+                  <ToolButton label={t("Riduci")} shortcut="⌘−" className="max-[1000px]:hidden" onClick={() => zoom(-1)}>
                     <Minus />
                   </ToolButton>
                   <button
                     onClick={fitWidth}
                     title={t("Adatta alla larghezza (⌘0)")}
-                    className="h-8 min-w-12 rounded-full px-1 text-[13px] font-medium tabular-nums outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-8 min-w-12 rounded-full px-1 max-[1000px]:hidden text-[13px] font-medium tabular-nums outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <TextMorph>{`${Math.round(scale * 100)}%`}</TextMorph>
                   </button>
-                  <ToolButton label={t("Ingrandisci")} shortcut="⌘+" onClick={() => zoom(1)}>
+                  <ToolButton label={t("Ingrandisci")} shortcut="⌘+" className="max-[1000px]:hidden" onClick={() => zoom(1)}>
                     <Plus />
                   </ToolButton>
                   <BarDivider />
                 </>
               )}
               {!inWriter && (
-                <ToolButton label={t("Stampa…")} shortcut="⌘P" disabled={busy} onClick={print}>
+                <ToolButton label={t("Stampa…")} shortcut="⌘P" className="max-[1000px]:hidden" disabled={busy} onClick={print}>
                   <Printer />
                 </ToolButton>
               )}
@@ -1352,7 +1443,7 @@ export default function App() {
 
         {!inWriter && doc && view === "editor" && search && (
           <div className="pointer-events-none absolute top-[60px] inset-x-0 flex justify-center">
-            <SearchBar query={search.query} onQuery={(query) => setSearch({ query, index: 0 })} total={hits.length} index={Math.min(search.index, Math.max(0, hits.length - 1))} onStep={stepSearch} onClose={() => setSearch(null)} />
+            <SearchBar query={search.query} onQuery={(query) => setSearch({ query, index: 0 })} total={hits.length} index={Math.min(search.index, Math.max(0, hits.length - 1))} onStep={stepSearch} onClose={() => setSearch(null)} busy={busy} onRead={!hits.length && unread.length ? () => void recognise(unread) : undefined} />
           </div>
         )}
 
@@ -1439,11 +1530,13 @@ export default function App() {
             pages={work.pages.length}
             size={doc.sources.reduce((n, s) => n + s.bytes.length, 0)}
             ocrPages={work.pages.filter((p) => work.ocr[p.id]).length}
+            hasFields={hasFields}
             signatures={loadSignatures()}
             onNewSignature={() => setSigOpen(true)}
             onManageSignatures={() => setSigsOpen(true)}
             canRepeat={work.pages.length > 1 && work.items.some((i) => i.id === selectedId && i.kind === "image")}
             onRepeat={() => selectedId && repeatOnAllPages(selectedId)}
+            items={work.items}
             onRedact={redactMatches}
             onPlaceSignature={(src) => placeImage(src, 160, t("Clicca sulla pagina dove vuoi la firma"))}
             onDate={tools.find((x) => x.key === "date")!.pick}
@@ -1451,7 +1544,7 @@ export default function App() {
             onAddPdf={addPdf}
             onOcr={() => recognise(work.pages.map((p) => p.id))}
             onCompress={compressAndSave}
-            onSave={() => setSaveOpen(true)}
+            onSave={() => void saveCopy()}
             onClose={() => setTask(null)}
           />
         )}
@@ -1477,7 +1570,7 @@ export default function App() {
         {tour && <Tour name={tour} onDone={() => setTour(null)} />}
         <SaveDialog open={saveOpen} onOpenChange={setSaveOpen} options={options} onOptions={setOptions} onSave={saveAs} ghostscript={ghostscript} />
         <GhostscriptDialog />
-        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} company={<CompanySettings />} />
+        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} update={newVersion} mayLeave={() => confirmDiscard("pdf", "writer")} company={<CompanySettings />} />
         <PasswordDialog
           request={pwRequest?.name ?? null}
           onAnswer={(p) => {
@@ -1485,7 +1578,13 @@ export default function App() {
             setPwRequest(null);
           }}
         />
-        <Toaster position="top-center" offset={60} />
+        {dropping && (
+          <div role="status" className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-[14px] border-2 border-dashed border-ink bg-ink/5">
+            <p className="float-surface max-w-[80%] truncate rounded-full px-4 py-2 text-[13px] font-medium">{adding ? t("Rilascia per aggiungere le pagine in fondo a «{name}»", { name: doc.name }) : t("Rilascia per aprire")}</p>
+          </div>
+        )}
+        {/* Out of the way of the search bar and of the match it shows. */}
+        <Toaster position={search ? "bottom-center" : "top-center"} offset={search ? 72 : 60} />
       </div>
     </TooltipProvider>
   );
