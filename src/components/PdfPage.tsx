@@ -139,7 +139,7 @@ export function PdfPage(props: Props) {
           <PageText page={page} viewport={vp} words={words} selectable={tool.kind === "select"} query={query} active={activeMatch} />
           <PageAnnotations page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
           {fields.map((f, i) => (
-            <FieldInput key={i} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
+            <FieldInput key={i} preview={f.readOnly && values(f) !== f.initial} field={f} value={values(f)} vp={vp} scale={scale} onChange={(v) => onField(f.name, v)} />
           ))}
           {stamps.map((s) => (
             <div key={s.id} className="pointer-events-none absolute" style={textStyle(s, scale)}>
@@ -381,8 +381,8 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
   const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
   const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
-  // pdf.js already paints read-only text fields from their appearance; an overlay would print the value twice.
-  if (f.type === "text" && f.readOnly) return null;
+  // pdf.js already paints read-only text fields from their appearance: an overlay is needed only for a value an assistant wrote.
+  if (f.type === "text" && f.readOnly && value === f.initial) return null;
 
   if (f.type === "checkbox" || f.type === "radio")
     return (

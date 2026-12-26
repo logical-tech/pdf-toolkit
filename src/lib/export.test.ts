@@ -1,5 +1,6 @@
 // What would ruin a document if it broke: every test writes a real PDF, exports it like the app does and reads the result back.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { test } from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts, degrees } from "@cantoo/pdf-lib";
@@ -155,6 +156,43 @@ test("form values are saved in their fields and read back the same", async () =>
   const saved = (await loadSource("x", out, async () => null))!;
   const after = Object.fromEntries((await readFields(saved)).map((f) => [f.name, f.initial]));
   assert.deepEqual(after, { nome: "Città è più", intatto: "resta", si: true, no: false, scelta: dueValue, lista: "verde" });
+});
+
+const sample = async (bytes?: Uint8Array) => (await loadSource("modulo", bytes ?? new Uint8Array(readFileSync(new URL("../../modulo-test-campi.pdf", import.meta.url))), async () => null))!;
+const valuesOf = async (src: Source) => Object.fromEntries((await readFields(src)).map((f) => [f.name, f.initial]));
+
+test("lists with several choices and boxes that take free text keep what was chosen", async () => {
+  const src = await sample();
+  const fields = Object.fromEntries((await readFields(src)).map((f) => [f.name, f]));
+  assert.deepEqual([fields.settore.editable, fields.provincia.editable, fields.servizi.multiSelect], [true, false, true]);
+  assert.deepEqual(fields.servizi.initial, ["Consulenza", "Formazione"]);
+  const out = await exportPdf([src], work(refs(src), { edits: { settore: "Città è più", servizi: ["Installazione", "Manutenzione"], provincia: "Roma" } }));
+  const after = await valuesOf(await sample(out));
+  assert.deepEqual([after.settore, after.servizi, after.provincia, after.numero_pratica], ["Città è più", ["Installazione", "Manutenzione"], "Roma", "PR-2026-00042"]);
+  const emptied = await valuesOf(await sample(await exportPdf([src], work(refs(src), { edits: { settore: "", servizi: [] } }))));
+  assert.deepEqual([emptied.settore, emptied.servizi], ["", []]);
+  const flat = await exportPdf([src], work(refs(src), { edits: { settore: "Artigianato", servizi: ["Installazione", "Manutenzione"] } }), { flatten: true });
+  assert.match((await pageTexts(flat))[0], /Artigianato/);
+});
+
+test("a field keeps only its last value, however many times the file is saved", async () => {
+  let src = await sample();
+  for (const [settore, email] of [["SEGRETO-uno", "SEGRETO-a"], ["SEGRETO-due", "SEGRETO-b"], ["Pubblico", "nuovo@esempio.it"]]) src = await sample(await exportPdf([src], work(refs(src), { edits: { settore, email } })));
+  const found = await everything(src.bytes);
+  assert.doesNotMatch(found, /SEGRETO|mario\.rossi/);
+  assert.match(found, /Pubblico/);
+});
+
+test("what was filled in goes away with its page, deleted or blacked out", async () => {
+  const [form, extra] = [await sample(), await source("b", texts("Resta"))];
+  const pages = [...refs(form), ...refs(extra)];
+  const edits = { settore: "SEGRETO-libero", nome: "SEGRETO-nome", servizi: ["Manutenzione"] };
+  const cut = await exportPdf([form, extra], work(pages.slice(refs(form).length), { edits }));
+  assert.doesNotMatch(await everything(cut), /SEGRETO|Manutenzione|mario\.rossi/);
+  const items = refs(form).map((p) => redact(p.id, 0, 0, 595, 842));
+  const black = await exportPdf([form, extra], work(pages, { edits, items }));
+  assert.doesNotMatch(await everything(black), /SEGRETO|Manutenzione|mario\.rossi/);
+  assert.deepEqual((await pageTexts(black)).at(-1), "Resta");
 });
 
 test("flattening turns the filled fields into page content", async () => {
