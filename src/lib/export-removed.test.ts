@@ -632,6 +632,26 @@ test("damaged trees and very deep ones do not stop a save", async () => {
   assert.match(found, /TENUTO-alt/);
 });
 
+test("a button left without its fields does not end up acting upon all of them", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno", "Due")(doc);
+    const [first, second] = doc.getPages();
+    const form = doc.getForm();
+    const [mine, lost] = [["mio", first], ["tolto", second]].map(([name, page]) => {
+      const f = form.createTextField(name as string);
+      f.addToPage(page as typeof first, { x: 60, y: 300, width: 100, height: 20 });
+      return f.acroField.ref;
+    });
+    const reset = (Fields: unknown[], more = {}) => ({ S: "ResetForm", Fields, ...more });
+    const button = (o: object) => first.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, ...o }));
+    button({ A: reset([lost]) }), button({ A: add(doc, reset([PDFString.of("tolto")])) }), button({ AA: { D: reset([lost]) } });
+    button({ A: reset([lost, mine]) }), button({ A: reset([]) }), button({ A: reset([lost], { Flags: 1 }) });
+  });
+  const doc = await PDFDocument.load(await exportPdf([src], work([refs(src)[0]])));
+  const found = doc.getPages()[0].node.Annots()!.asArray().slice(1).map((a) => (/\/ResetForm/.test(String(doc.context.lookup(a))) ? 1 : 0));
+  assert.deepEqual(found, [0, 0, 0, 1, 1, 1]);
+});
+
 test("bookmarks that open a tag, or nothing that can be found, are told apart", async () => {
   const src = await source("a", async (doc) => {
     await texts("Uno", "Due", "Tre")(doc);

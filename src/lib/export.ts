@@ -422,6 +422,12 @@ function pointing(doc: PDFDocument, test: (o: PDFDict) => boolean): Set<PDFObjec
   return out;
 }
 
+// Reset and submit buttons that list the fields they act upon. An empty list means every field, as a list of exceptions already may.
+const listsFields = (o: PDFDict) => {
+  const flags = o.lookup(N("Flags"));
+  return ["ResetForm", "SubmitForm"].some((k) => o.get(N("S")) === N(k)) && !!listIn(o, "Fields")?.size() && !(flags instanceof PDFNumber && flags.asNumber() & 1);
+};
+
 // Titles of layer groups with no layer left.
 function dropEmptyGroups(doc: PDFDocument) {
   const seen = new Set<PDFArray>(); // a damaged list may contain itself
@@ -505,12 +511,12 @@ function stripPages(doc: PDFDocument, kept: PDFPage[], blacked: Map<string, numb
     node.set(N("Parent"), catalog.get(N("Pages"))!); // the branch it hung from may have resources of its own
   }
   const isGroup = (o: PDFDict) => o.has(N("T")) && !!listIn(o, "Kids")?.size();
-  const before = new Set(allDicts(doc).filter((o) => isGroup(o)));
+  const before = new Set(allDicts(doc).filter((o) => listsFields(o) || isGroup(o)));
   dropTargets(doc, keep, named, gone);
   for (const o of gone) if (o instanceof PDFRef) ctx.delete(o);
   forget(doc, gone);
-  // A group left without fields goes.
-  for (let empty = gone; empty.size; forget(doc, empty)) empty = pointing(doc, (o) => before.has(o) && !isGroup(o));
+  // A group left without fields goes, and so does a button left with none of its own: it would act upon all of them.
+  for (let empty = gone; empty.size; forget(doc, empty)) empty = pointing(doc, (o) => before.has(o) && !listsFields(o) && !isGroup(o));
   dropEmptyGroups(doc);
 }
 
