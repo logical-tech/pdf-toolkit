@@ -1,8 +1,16 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* State variants of the shadcn/ui components. */
+@custom-variant data-open (&:is(:where([data-state="open"]), :where([data-open]:not([data-open="false"]))));
+@custom-variant data-closed (&:is(:where([data-state="closed"]), :where([data-closed]:not([data-closed="false"]))));
+@custom-variant data-checked (&:is(:where([data-state="checked"]), :where([data-checked]:not([data-checked="false"]))));
+@custom-variant data-unchecked (&:is(:where([data-state="unchecked"]), :where([data-unchecked]:not([data-unchecked="false"]))));
+@custom-variant data-disabled (&:is(:where([data-disabled="true"]), :where([data-disabled]:not([data-disabled="false"]))));
+@custom-variant data-active (&:is(:where([data-state="active"]), :where([data-active]:not([data-active="false"]))));
+@custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
+@custom-variant data-vertical (&:where([data-orientation="vertical"]));
 
 @theme inline {
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;

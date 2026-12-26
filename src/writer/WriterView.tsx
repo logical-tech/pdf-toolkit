@@ -33,7 +33,7 @@ import { createWriterApi, type WriterHandle } from "./api";
 import { BLOCKS } from "./blocks";
 import { Gallery } from "./Gallery";
 import { imageToPng } from "./image";
-import { newFile, type LptkFile } from "./lptk";
+import type { LptkFile } from "./lptk";
 import { A4_MM, type JSONContent } from "./model";
 import { MM_TO_PX, Sheet } from "./Sheet";
 
@@ -241,6 +241,3 @@ function Toolbar({ editor, margins, api, onExport }: { editor: Editor; margins: 
     </FloatBar>
   );
 }
-
-/** A fresh document, e.g. for a "Nuovo" menu item that skips the gallery. */
-export const blankFile = () => newFile(t("Documento senza titolo"), { type: "doc", content: [{ type: "paragraph" }] });

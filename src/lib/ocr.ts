@@ -43,9 +43,3 @@ export async function ocrCanvas(
     progressSink = undefined;
   }
 }
-
-export async function disposeOcr(): Promise<void> {
-  const pending = workerPromise;
-  workerPromise = null;
-  if (pending) await (await pending).terminate();
-}

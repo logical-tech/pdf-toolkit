@@ -3,10 +3,8 @@
 // Every change goes through the app's history, one undo step per tool call.
 import type { PDFPageProxy } from "pdfjs-dist";
 import {
-  NO_STAMPS,
   NOTE_SIZE,
   RECT_STYLES,
-  expandStamps,
   pageProxy,
   viewportOf,
   withPages,
@@ -401,4 +399,3 @@ export async function runTool(tools: Tool[], name: string, args: Record<string, 
 }
 
 export const toolDefs = (tools: Tool[]): ToolDef[] => tools.map(({ run: _run, ...def }) => def);
-export { NO_STAMPS, expandStamps };

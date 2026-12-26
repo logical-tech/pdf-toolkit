@@ -14,6 +14,7 @@ REQUIRED=(
   rust.txt=licenses/rust.txt
   OFL-1.1-Roboto.txt=licenses/OFL-1.1-Roboto.txt
   WebView2-loader.txt=licenses/WebView2-loader.txt
+  shadcn-ui.txt=licenses/shadcn-ui.txt
 )
 
 case "$(uname -s)" in

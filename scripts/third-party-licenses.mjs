@@ -52,7 +52,7 @@ function addInstalled(name, from, withDependencies) {
   if (withDependencies) for (const dep of Object.keys(pkg.dependencies ?? {})) addInstalled(dep, path, 'seen');
 }
 for (const name of ['pdfmake', 'tesseract.js']) addInstalled(name, join(root, 'package.json'), true);
-for (const name of ['@tesseract.js-data/eng', '@tesseract.js-data/ita', 'shadcn', 'tailwindcss', 'tw-animate-css']) addInstalled(name, join(root, 'package.json'), false);
+for (const name of ['@tesseract.js-data/eng', '@tesseract.js-data/ita', 'tailwindcss', 'tw-animate-css']) addInstalled(name, join(root, 'package.json'), false);
 write('npm.txt', 'JavaScript, CSS, font and OCR packages included in PDF Toolkit', npm);
 
 // Rust: crates linked into the binary on any released platform. Build scripts and proc macros only run at compile time.
