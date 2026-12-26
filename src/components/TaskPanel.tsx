@@ -196,8 +196,8 @@ export function TaskPanel(p: Props) {
                 {!!redacted.unread && <p className="font-medium">{t("Pagine senza testo, non controllate: {n}. Se sono scansioni, prima rendile ricercabili.", { n: redacted.unread })}</p>}
                 <p className="text-muted-foreground">
                   {redacted.read
-                    ? t("Nelle scansioni il riconoscimento può sbagliare, e un testo diviso su due righe può sfuggire: controlla a occhio.")
-                    : t("Un testo diviso su due righe può sfuggire: controlla a occhio.")}
+                    ? t("Nelle scansioni il riconoscimento può sbagliare, e un testo diviso su due righe o scritto in un formato insolito può sfuggire: controlla a occhio.")
+                    : t("Un testo diviso su due righe o scritto in un formato insolito può sfuggire: controlla a occhio.")}
                 </p>
               </div>
             )}

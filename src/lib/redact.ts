@@ -4,14 +4,23 @@ import { t } from "./i18n.ts";
 export type RedactBox = Extract<Item, { kind: "rect" }>;
 export type Pattern = "cf" | "piva" | "iban" | "email" | "phone";
 
-// Written whole or in groups of three and four digits, or in pairs. Pairs only with single spaces and real prefixes, as dates and codes look alike.
+// Written whole, in groups of three and four digits, or in pairs. Pairs only with real prefixes, as dates and codes look alike;
+// eleven digits in a row are a Partita IVA.
+const area = (code: string) => String.raw`(?:\(0${code}\)[ ./-]?|0${code}[ ./-])`;
+const [short, long] = ["[26]", String.raw`[1-9]\d{1,2}`];
 const phones = [
   String.raw`3\d{2}[ ./-]?(?:\d{3}[ ./-]?\d{3,4}|\d{4}[ ./-]?\d{3})`,
-  String.raw`0\d{1,3}[ ./-]?\d{3,4}[ ./-]?\d{3,4}`,
   String.raw`3\d{2}[ /-](?:\d{2} \d{2} \d{3}|\d{3} \d{2} \d{2})`,
-  String.raw`0[26][ /-](?:\d{2} \d{2} \d{2} \d{2}|\d{3} \d{2} \d{2,3})`,
-  String.raw`0[1-9]\d{1,2}[ /-](?:\d{2} \d{2} \d{2,3}|\d{3} \d{2} \d{2})`,
+  String.raw`3[2-9]\d\.(?:\d{2}\.\d{2}\.\d{3}|\d{3}\.\d{2}\.\d{2})`,
+  String.raw`800[ -]?\d{3}[ -]?\d{3}(?! \d{3}\b)`,
+  String.raw`0[1-9]\d{7,8}`,
+  String.raw`0(?:${short}|${long})\d{3,4}[ ./-]\d{3,4}`,
+  String.raw`${area(`(?:${short}|${long})`)}(?:\d{3,4}[ ./-]?\d{3,4}|\d{3} \d{2} \d{2,3})`,
+  String.raw`${area(short)}\d{2} \d{2} \d{2} \d{2}`,
+  String.raw`${area(long)}\d{2} \d{2} \d{2,3}`,
 ];
+// What comes before a number that is not a phone: the start of an Italian IBAN, an amount, or the name of a code.
+const notPhone = /(?:\bIT\d{2} ?[A-Z](?: ?[A-Z0-9]){0,21} ?|€ ?|\b(?:ordine|ord|fattura|fatt|p\. ?iva|partita iva|iva|codice|cod|protocollo|prot|rif)\b(?:[ .:]*(?:cliente|fornitore))?[ .:]*(?:n|nr|num|numero)?[ .:°]*)$/i;
 
 // shortcut: shapes only, no checksums (a CF with a wrong control letter still matches); fine for "find to review".
 export const PATTERNS: Record<Pattern, { label: string; re: RegExp }> = {
@@ -19,7 +28,7 @@ export const PATTERNS: Record<Pattern, { label: string; re: RegExp }> = {
   piva: { label: t("Partita IVA"), re: /\b(?:IT ?)?\d{11}\b/g },
   iban: { label: t("IBAN"), re: /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b/g },
   email: { label: t("Email"), re: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
-  phone: { label: t("Telefono"), re: new RegExp(`(?:\\+39[ .]?)?\\b(?:${phones.join("|")})\\b(?![.,]\\d)`, "g") },
+  phone: { label: t("Telefono"), re: new RegExp(`(?:(?:\\+|\\b00)39[ .]?|\\b|(?=\\())(?:${phones.join("|")})\\b(?![.,]\\d)`, "g") },
 };
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -27,7 +36,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Character ranges to black out in `text`: every occurrence of `query` (any case) and of the chosen patterns, once where they overlap.
 // `lines` is the same text with a line break wherever a pattern has to stop.
 export function findRanges(text: string, query: string, patterns: Pattern[], lines = text): [number, number][] {
-  const all = [...patterns.flatMap((p) => [...lines.matchAll(PATTERNS[p].re)]), ...(query.trim() ? text.matchAll(new RegExp(escape(query.trim()), "gi")) : [])];
+  const all = [...patterns.flatMap((p) => [...lines.matchAll(PATTERNS[p].re)].filter((m) => p !== "phone" || !notPhone.test(lines.slice(Math.max(0, m.index - 60), m.index)))), ...(query.trim() ? text.matchAll(new RegExp(escape(query.trim()), "gi")) : [])];
   const out: [number, number][] = [];
   for (const [from, to] of all.map((m) => [m.index, m.index + m[0].length]).sort((a, b) => a[0] - b[0])) {
     const last = out.at(-1);
