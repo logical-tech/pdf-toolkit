@@ -394,7 +394,7 @@ export async function runTool(tools: Tool[], name: string, args: Record<string, 
   try {
     return await tool.run(args ?? {});
   } catch (e) {
-    return fail(e instanceof ToolError ? e.message : `Errore: ${(e as Error).message}`);
+    return fail(e instanceof ToolError ? e.message : `Errore: ${(e as Error).message ?? e}`);
   }
 }
 
