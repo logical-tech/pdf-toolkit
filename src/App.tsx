@@ -1017,11 +1017,12 @@ export default function App() {
                 const { width, height } = visibleSize(page, ref);
                 return (
                   <NearPage key={ref.id} id={ref.id} number={i + 1} width={width * scale} height={height * scale}>
-                    {() => (
+                    {(near) => (
                       <PdfPage
                         pageRef={ref}
                         page={page}
                         scale={scale}
+                        drawn={near}
                         items={work.items.filter((it) => it.page === ref.id)}
                         stamps={stampItems.filter((s) => s.page === ref.id)}
                         fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}

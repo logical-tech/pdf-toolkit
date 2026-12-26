@@ -38,6 +38,8 @@ type Props = {
   pageRef: PageRef;
   page: PDFPageProxy;
   scale: number;
+  /** Far pages keep text, items and focus, and drop only the bitmap. */
+  drawn: boolean;
   items: Item[];
   stamps: TextItem[];
   fields: Field[];
@@ -60,7 +62,7 @@ type Props = {
 const SHAPE_SIZE: Record<Exclude<ShapeKind, "ink">, [number, number]> = { line: [120, 12], arrow: [120, 16], rect: [120, 80], ellipse: [120, 80] };
 
 export function PdfPage(props: Props) {
-  const { pageRef, page, scale, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
+  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
   const vp = viewportOf(page, pageRef, scale);
   const crop = cropOf(pageRef);
   const selected = items.find((it) => it.id === selectedId);
@@ -130,7 +132,7 @@ export function PdfPage(props: Props) {
           onPointerDown={onPointerDown}
         >
           {/* Only the base PDF has live inputs; other pages keep their widgets drawn in the bitmap. */}
-          <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />
+          {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
           <PageText page={page} viewport={vp} selectable={tool.kind === "select"} query={query} active={activeMatch} />
           <PageLinks page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
           {fields.map((f, i) => (
