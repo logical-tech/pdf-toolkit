@@ -505,3 +505,15 @@ test("private copies, thumbnails, labels and links to a removed page go with it"
   const untouched = await everything(await exportPdf([src], work(refs(src))));
   assert.ok(secrets(untouched).length > 7, "nothing goes when no page does");
 });
+
+test("pages without content can be laid out", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno")(doc);
+    doc.addPage(A4);
+  });
+  for (const [layout, sheets] of [["2up", 1], ["4up", 1], ["a4", 2]] as const) {
+    const out = await exportPdf([src], work(refs(src)), { layout });
+    assert.equal((await pageTexts(out)).length, sheets);
+    assert.equal((await pageTexts(out)).join(""), "Uno", layout);
+  }
+});

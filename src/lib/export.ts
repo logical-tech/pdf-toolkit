@@ -538,6 +538,8 @@ async function relayout(doc: PDFDocument, pages: PDFPage[], layout: Exclude<Layo
     const b = p.getCropBox();
     return { left: b.x, bottom: b.y, right: b.x + b.width, top: b.y + b.height };
   });
+  // pdf-lib refuses a page without content, like a blank one.
+  for (const p of pages) if (!p.node.Contents()) p.node.set(N("Contents"), doc.context.register(doc.context.stream("")));
   const embedded = await doc.embedPages(pages, boxes);
   const out: PDFPage[] = [];
   for (let i = 0; i < pages.length; i += per) {
