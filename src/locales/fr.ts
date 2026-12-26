@@ -6,6 +6,8 @@ export default {
   "Pagato": "Payé",
   "Urgente": "Urgent",
   "Bozza": "Brouillon",
+  "Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.": "Répondez d’abord à la question sur les modifications non enregistrées, puis réessayez.",
+  "«{name}» non è stato aperto: aprilo di nuovo quando vuoi.": "« {name} » n’a pas été ouvert : rouvrez-le quand vous voulez.",
   "Le modifiche non salvate andranno perse. Continuare?": "Les modifications non enregistrées seront perdues. Continuer ?",
   "Modifiche non salvate": "Modifications non enregistrées",
   "Salvare le modifiche a «{name}»?": "Enregistrer les modifications de « {name} » ?",

@@ -6,6 +6,8 @@ export default {
   "Pagato": "Pagado",
   "Urgente": "Urgente",
   "Bozza": "Borrador",
+  "Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.": "Responde primero a la pregunta sobre los cambios sin guardar y vuelve a intentarlo.",
+  "«{name}» non è stato aperto: aprilo di nuovo quando vuoi.": "«{name}» no se ha abierto: ábrelo de nuevo cuando quieras.",
   "Le modifiche non salvate andranno perse. Continuare?": "Los cambios no guardados se perderán. ¿Continuar?",
   "Modifiche non salvate": "Cambios sin guardar",
   "Salvare le modifiche a «{name}»?": "¿Guardar los cambios de «{name}»?",

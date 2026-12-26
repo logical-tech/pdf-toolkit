@@ -6,6 +6,8 @@ export default {
   "Pagato": "Pago",
   "Urgente": "Urgente",
   "Bozza": "Rascunho",
+  "Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.": "Responda primeiro à pergunta sobre as alterações não guardadas e tente de novo.",
+  "«{name}» non è stato aperto: aprilo di nuovo quando vuoi.": "«{name}» não foi aberto: abra-o de novo quando quiser.",
   "Le modifiche non salvate andranno perse. Continuare?": "As alterações não guardadas serão perdidas. Continuar?",
   "Modifiche non salvate": "Alterações não guardadas",
   "Salvare le modifiche a «{name}»?": "Guardar as alterações em «{name}»?",

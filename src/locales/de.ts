@@ -6,6 +6,8 @@ export default {
   "Pagato": "Bezahlt",
   "Urgente": "Dringend",
   "Bozza": "Entwurf",
+  "Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.": "Beantworte zuerst die Frage zu den ungesicherten Änderungen und versuche es dann erneut.",
+  "«{name}» non è stato aperto: aprilo di nuovo quando vuoi.": "„{name}“ wurde nicht geöffnet: Öffne es erneut, wenn du möchtest.",
   "Le modifiche non salvate andranno perse. Continuare?": "Nicht gesicherte Änderungen gehen verloren. Fortfahren?",
   "Modifiche non salvate": "Nicht gesicherte Änderungen",
   "Salvare le modifiche a «{name}»?": "Änderungen an „{name}“ sichern?",

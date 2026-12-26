@@ -6,6 +6,8 @@ export default {
   "Pagato": "Paid",
   "Urgente": "Urgent",
   "Bozza": "Draft",
+  "Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.": "Answer the question about the unsaved changes first, then try again.",
+  "«{name}» non è stato aperto: aprilo di nuovo quando vuoi.": "“{name}” was not opened: open it again when you want.",
   "Le modifiche non salvate andranno perse. Continuare?": "Unsaved changes will be lost. Continue?",
   "Modifiche non salvate": "Unsaved Changes",
   "Salvare le modifiche a «{name}»?": "Save the changes to “{name}”?",

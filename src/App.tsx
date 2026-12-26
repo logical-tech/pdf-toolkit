@@ -77,7 +77,7 @@ import { Tour, tourSeen, type TourName } from "@/components/Tour";
 import { PasswordDialog, SaveDialog, StampsPanel } from "@/components/Dialogs";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { SearchBar } from "@/components/SearchBar";
-import { mayClose, type Open } from "@/lib/closing";
+import { mayClose, openInTurn, type Open } from "@/lib/closing";
 import { SidePanel } from "@/components/SidePanel";
 import { ComparePanel } from "@/components/ComparePanel";
 import {
@@ -246,7 +246,7 @@ export default function App() {
   const openNow = useRef<Record<"pdf" | "writer", Open>>(null!);
   const confirmDiscard = async (...closing: ("pdf" | "writer")[]) => {
     await commitTyping();
-    return mayClose(closing.map((k) => () => openNow.current[k]));
+    return mayClose(closing.map((k) => () => openNow.current[k]), () => toast(t("Prima rispondi alla domanda sulle modifiche non salvate, poi riprova.")));
   };
 
   // A signed .p7m opens as the PDF it wraps; it cannot be saved back in place.
@@ -392,10 +392,17 @@ export default function App() {
     const file = await openPdf(true).catch((e) => (toast.error(String(e)), null));
     if (file) await openFile(file).catch((e) => toast.error(String((e as Error).message ?? e)));
   };
-  const openPath = (path: string) =>
-    readPath(path)
-      .then(openFile)
-      .catch((e) => toast.error(String(e)));
+  const openFileNow = useRef(openFile);
+  openFileNow.current = openFile;
+  const openPath = useRef(
+    openInTurn(
+      (path) =>
+        readPath(path)
+          .then((file) => openFileNow.current(file))
+          .catch((e) => (toast.error(String(e)), true)),
+      (path) => toast(t("«{name}» non è stato aperto: aprilo di nuovo quando vuoi.", { name: path.split(/[\\/]/).pop()! })),
+    ),
+  ).current;
   const addPdf = async () => {
     const file = await openPdf().catch((e) => (toast.error(String(e)), null));
     if (file) appendSources(await toSources([file]));
@@ -482,8 +489,8 @@ export default function App() {
     }
   };
   openNow.current = {
-    pdf: { name: doc?.name ?? "", dirty, save },
-    writer: { name: writer?.name ?? "", dirty: writerDirty, save: async () => !!(await saveWriter()) },
+    pdf: { key: doc?.sources[0], name: doc?.name ?? "", dirty, save },
+    writer: { key: writer?.path ?? writer?.name, name: writer?.name ?? "", dirty: writerDirty, save: async () => !!(await saveWriter()) },
   };
   const openPdfBytes = (name: string, bytes: Uint8Array, path?: string) => openFile({ name, bytes, path }).catch((e) => (toast.error(String(e)), false));
   const exportWriterPdf = async (bytes: Uint8Array, name: string) => {
