@@ -46,6 +46,8 @@ test("PEM and bare base64", () => {
 test("double-wrapped p7m", () => {
   sign("doc.pdf", "inner.p7m", "-nodetach", "-outform", "DER");
   assert.deepEqual(extractP7m(sign("inner.p7m", "outer.p7m", "-nodetach", "-stream", "-outform", "DER")), pdf);
+  sign("doc.pdf", "inner.pem", "-nodetach", "-outform", "PEM");
+  assert.deepEqual(extractP7m(sign("inner.pem", "outer.p7m", "-nodetach", "-outform", "DER")), pdf);
 });
 
 test("errors", () => {

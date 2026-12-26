@@ -4,8 +4,9 @@ import { inflateSync } from "node:zlib";
 import { test } from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts, degrees } from "@cantoo/pdf-lib";
 import { getDocument } from "pdfjs-dist";
-import { DEFAULT_OPTIONS, NO_STAMPS, expandStamps, loadSource, readFields, withPages, type Item, type PageRef, type Source, type Work } from "./document.ts";
+import { DEFAULT_OPTIONS, NO_STAMPS, expandStamps, loadSource, movePages, readFields, withPages, type Item, type PageRef, type Source, type Work } from "./document.ts";
 import { exportPdf } from "./export.ts";
+import { redactionsFor } from "./redact.ts";
 
 type Draw = (doc: PDFDocument) => Promise<void> | void;
 const A4: [number, number] = [595, 842];
@@ -163,6 +164,25 @@ test("flattening turns the filled fields into page content", async () => {
   assert.match((await pageTexts(out))[0], /Mario.*resta/);
 });
 
+test("a form in an added PDF keeps its values when pages are laid out again", async () => {
+  const [a, form] = [await source("a", texts("Prima")), await source("modulo", formDraw)];
+  const out = await exportPdf([a, form], work([...refs(a), ...refs(form)]), { layout: "2up" });
+  assert.match((await pageTexts(out))[0], /Prima.*vecchio.*resta/);
+});
+
+test("find and redact covers every match, in the page text and in recognised words, on turned pages too", async () => {
+  const src = await source("a", texts("Mario Rossi", "Mario Rossi", ""));
+  const pages = refs(src);
+  pages[1].rotation = 90;
+  const found = await redactionsFor([src], work(pages, { ocr: { [pages[2].id]: [{ text: "ROSSI", x: 10, y: 20, w: 50, h: 12 }] } }), "rossi", []);
+  assert.deepEqual(found.map((i) => i.page), pages.map((p) => p.id));
+  const [straight, turned, scanned] = found.map((i) => ("w" in i ? [i.x, i.y, i.w, i.h] : []));
+  // "Mario " is about 41 points wide at size 14, "Rossi" about 36; the baseline is 62 points from the top.
+  assert.ok(straight[0] > 85 && straight[0] < 93 && straight[0] + straight[2] >= 124 && straight[1] < 52 && straight[1] + straight[3] > 64, `${straight}`);
+  assert.deepEqual(turned.map(Math.round), [842 - straight[1] - straight[3], straight[0], straight[3], straight[2]].map(Math.round));
+  assert.deepEqual(scanned, [9, 19, 52, 14]);
+});
+
 test("redacted text is gone from the file, and the other pages keep theirs", async () => {
   const src = await source("a", async (doc) => {
     await texts("SEGRETO uno", "Pubblico")(doc);
@@ -193,6 +213,12 @@ test("merging, reordering, duplicating and rotating pages", async () => {
   assert.deepEqual([(await pdf.getPage(3)).rotate, (await pdf.getPage(4)).rotate], [0, 90]);
   // What was read from the originals is untouched: a second save starts from the same pages.
   assert.deepEqual(await pageTexts(await exportPdf([a, b], work([a1, b1]))), ["A1", "B1"]);
+});
+
+test("dragged pages land where they are dropped", () => {
+  const pages = [..."abcde"].map((id): PageRef => ({ id, source: "s", index: 0, rotation: 0 }));
+  const move = (ids: string, dropAt: number) => movePages(pages, (p) => ids.includes(p.id), dropAt).map((p) => p.id).join("");
+  assert.deepEqual([move("b", 4), move("d", 1), move("ac", 5), move("bd", 3), move("a", 0)], ["acdbe", "adbce", "bdeac", "acbde", "abcde"]);
 });
 
 test("a password protects the saved file, and a protected file can be edited and saved again", async () => {

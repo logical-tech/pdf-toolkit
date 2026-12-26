@@ -99,12 +99,12 @@ import {
   type Work,
 } from "@/lib/document";
 import { useHistory } from "@/lib/history";
-import { openPdf, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
+import { openPdf, overwritablePath, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
 import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
-import { findRanges, type Pattern } from "@/lib/redact";
+import { type Pattern, redactionsFor } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
@@ -278,7 +278,7 @@ export default function App() {
     const [base] = srcs;
     const { info } = (await base.pdf.getMetadata().catch(() => ({ info: {} }))) as { info: Record<string, string> };
     const pages = srcs.flatMap(refsOf);
-    const path = file && !/\.(p7m|xml)$/i.test(file.name) ? file.path : undefined;
+    const path = file && overwritablePath(file);
     doc?.sources.forEach((s) => s.pdf.loadingTask.destroy());
     const perms = await base.pdf.getPermissions().catch(() => null);
     const restrict = perms ? { print: perms.has(PermissionFlag.PRINT), copy: perms.has(PermissionFlag.COPY), modify: perms.has(PermissionFlag.MODIFY_CONTENTS) } : null;
@@ -503,39 +503,9 @@ export default function App() {
     toast.success(t("Copiata su altre {n} pagine", { n: copies.length }));
   };
 
-  // Black boxes over every match of `query` and of the chosen patterns, in the text layer and in OCR words.
-  // shortcut: where a match starts inside a text run is measured with the run's CSS font family, not the embedded font; reviewed by eye.
   const redactMatches = async (query: string, patterns: Pattern[]) => {
     if (!doc) return { found: 0, pages: 0 };
-    const made: Item[] = [];
-    const ctx = document.createElement("canvas").getContext("2d")!;
-    const box = (page: string, x: number, y: number, w: number, h: number): Item => ({ id: crypto.randomUUID(), page, kind: "rect", style: "redact", x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
-    for (const ref of work.pages) {
-      const page = pageProxy(doc.sources, ref);
-      const vp = viewportOf(page, ref, 1);
-      const content = await page.getTextContent();
-      for (const it of content.items) {
-        if (!("str" in it) || !it.str) continue;
-        ctx.font = `100px ${content.styles[it.fontName]?.fontFamily ?? "sans-serif"}`;
-        const full = ctx.measureText(it.str).width || 1;
-        const at = (n: number) => (it.width * ctx.measureText(it.str.slice(0, n)).width) / full;
-        const [a, b, c, d, e, f] = it.transform as number[];
-        const along = Math.hypot(a, b) || 1;
-        for (const [from, to] of findRanges(it.str, query, patterns)) {
-          const [w0, w1] = [at(from), at(to)];
-          // Corners in user space along the baseline, from a little below it to the top of the glyphs.
-          const corners = [w0, w1].flatMap((w) =>
-            [-0.25, 0.95].map((k) => vp.convertToViewportPoint(e + (a / along) * w + c * k, f + (b / along) * w + d * k)),
-          );
-          const xs = corners.map((p) => p[0]);
-          const ys = corners.map((p) => p[1]);
-          made.push(box(ref.id, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
-        }
-      }
-      for (const w of work.ocr[ref.id] ?? []) {
-        for (const [from, to] of findRanges(w.text, query, patterns)) made.push(box(ref.id, w.x + (w.w * from) / w.text.length, w.y, (w.w * (to - from)) / w.text.length, w.h));
-      }
-    }
+    const made = await redactionsFor(doc.sources, work, query, patterns);
     if (made.length) setWork((w) => ({ ...w, items: [...w.items, ...made] }), `redact:${made[0].id}`);
     return { found: made.length, pages: new Set(made.map((m) => m.page)).size };
   };

@@ -38,6 +38,8 @@ export async function savePdfAs(defaultName: string, bytes: Uint8Array): Promise
   return { path: "", name: defaultName };
 }
 
+// A signed envelope or an e-invoice opens as a PDF of its content: "Salva" must never write that PDF over the original.
+export const overwritablePath = (file: OpenedFile) => (/\.(p7m|xml)$/i.test(file.name) ? undefined : file.path);
 export const overwritePdf = (path: string, bytes: Uint8Array) => writeFile(path, bytes);
 
 // Several outputs (split, page images) go into one folder the user picks.

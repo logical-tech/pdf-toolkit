@@ -1,3 +1,4 @@
+import { pageProxy, viewportOf, type Item, type Source, type Work } from "@/lib/document";
 import { t } from "./i18n.ts";
 
 export type Pattern = "cf" | "piva" | "iban" | "email" | "phone";
@@ -19,4 +20,37 @@ export function findRanges(text: string, query: string, patterns: Pattern[]): [n
   const out: [number, number][] = [];
   for (const re of res) for (const m of text.matchAll(new RegExp(re.source, re.flags))) out.push([m.index, m.index + m[0].length]);
   return out;
+}
+
+// Black boxes over every match, in the text layer and in the words read by OCR.
+// shortcut: where a match starts inside a text run is measured with the run's CSS font family, not the embedded font; reviewed by eye.
+export async function redactionsFor(sources: Source[], work: Work, query: string, patterns: Pattern[]): Promise<Item[]> {
+  const made: Item[] = [];
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  const box = (page: string, x: number, y: number, w: number, h: number): Item => ({ id: crypto.randomUUID(), page, kind: "rect", style: "redact", x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
+  for (const ref of work.pages) {
+    const page = pageProxy(sources, ref);
+    const vp = viewportOf(page, ref, 1);
+    const content = await page.getTextContent();
+    for (const it of content.items) {
+      if (!("str" in it) || !it.str) continue;
+      ctx.font = `100px ${content.styles[it.fontName]?.fontFamily ?? "sans-serif"}`;
+      const full = ctx.measureText(it.str).width || 1;
+      const at = (n: number) => (it.width * ctx.measureText(it.str.slice(0, n)).width) / full;
+      const [a, b, c, d, e, f] = it.transform as number[];
+      const along = Math.hypot(a, b) || 1;
+      for (const [from, to] of findRanges(it.str, query, patterns)) {
+        const [w0, w1] = [at(from), at(to)];
+        // Corners in user space along the baseline, from a little below it to the top of the glyphs.
+        const corners = [w0, w1].flatMap((w) => [-0.25, 0.95].map((k) => vp.convertToViewportPoint(e + (a / along) * w + c * k, f + (b / along) * w + d * k)));
+        const xs = corners.map((p) => p[0]);
+        const ys = corners.map((p) => p[1]);
+        made.push(box(ref.id, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
+      }
+    }
+    for (const w of work.ocr[ref.id] ?? []) {
+      for (const [from, to] of findRanges(w.text, query, patterns)) made.push(box(ref.id, w.x + (w.w * from) / w.text.length, w.y, (w.w * (to - from)) / w.text.length, w.h));
+    }
+  }
+  return made;
 }

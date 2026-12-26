@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { saveFiles } from "./io.ts";
+import { overwritablePath, saveFiles } from "./io.ts";
 
 // The desktop side of the app, answering like the user would.
 function desktop({ folder = "/out" as string | null, existing = [] as string[], overwrite = true }) {
@@ -45,4 +45,9 @@ test("several files go to the chosen folder, and existing ones are overwritten o
   const cancelled = desktop({ folder: null });
   assert.equal(await saveFiles(files), false);
   assert.deepEqual(cancelled.written, {});
+});
+
+test("saving never overwrites a signed file or an e-invoice with a PDF", () => {
+  const target = (name: string) => overwritablePath({ name, bytes: new Uint8Array(), path: `/in/${name}` });
+  assert.deepEqual(["a.pdf", "a.pdf.p7m", "IT01_1.XML"].map(target), ["/in/a.pdf", undefined, undefined]);
 });

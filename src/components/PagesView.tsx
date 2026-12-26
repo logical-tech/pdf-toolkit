@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageCanvas } from "@/components/PageCanvas";
-import { cropOf, pageProxy, viewportOf, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
+import { cropOf, movePages, pageProxy, viewportOf, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { OptionGroup, OptionRow } from "@/components/Chrome";
@@ -67,10 +67,7 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
 
   const drop = () => {
     if (dragId === null || dropAt === null) return;
-    const moving = selected.has(dragId) ? pages.filter((p) => selected.has(p.id)) : pages.filter((p) => p.id === dragId);
-    const before = pages.slice(0, dropAt).filter((p) => !moving.includes(p));
-    const after = pages.slice(dropAt).filter((p) => !moving.includes(p));
-    onPages([...before, ...moving, ...after]);
+    onPages(movePages(pages, (p) => (selected.has(dragId) ? selected.has(p.id) : p.id === dragId), dropAt));
     setDragId(null);
     setDropAt(null);
   };
