@@ -117,7 +117,7 @@ import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
 import { build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
 import { cn } from "@/lib/utils";
-import { locale, t } from "@/lib/i18n";
+import { lang, locale, t } from "@/lib/i18n";
 import type { WriterHandle } from "@/writer/api";
 import { parse as parseLptk, saveLptk, saveLptkAs, type LptkFile } from "@/writer/file";
 import { CompanySettings } from "@/writer/company";
@@ -885,6 +885,8 @@ export default function App() {
 
   // First launch shows the home tour, the first opened PDF the editor one; each runs once.
   const showEditor = !!doc && !inWriter;
+  const bothOpen = !!doc && !!writer;
+  const rightPanel = !!doc && (!!task || (stampsOpen && view === "editor"));
   useEffect(() => {
     const name: TourName | null = !doc && !inWriter ? "home" : showEditor && !sigOpen ? "editor" : null;
     if (!name || tour || tourSeen(name)) return;
@@ -1027,7 +1029,8 @@ export default function App() {
           if (e.dataTransfer.files.length) ingest([...e.dataTransfer.files]);
         }}
       >
-        <main ref={mainRef} className="canvas-scroll absolute inset-0 overflow-auto">
+        {/* Panels stand beside the pages, not over them; in a small window the left one floats above. */}
+        <main ref={mainRef} className={cn("canvas-scroll absolute inset-0 overflow-auto", rightPanel && "right-[300px]", doc && panelOpen && "min-[1000px]:left-[300px]")}>
           {!doc ? (
             <EmptyState onOpen={open} recent={recent} onRecent={openPath} />
           ) : view === "pages" ? (
@@ -1107,7 +1110,7 @@ export default function App() {
           <FloatBar>
             {(doc || inWriter) && (
               <>
-                <div data-tour="home" className="flex">
+                <div data-tour="home" className={cn("flex", bothOpen && "max-[1000px]:hidden")}>
                   <ToolButton label={t("Chiudi e torna alla home")} onClick={closeDocument}>
                     <House />
                   </ToolButton>
@@ -1126,7 +1129,7 @@ export default function App() {
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button data-tour="menu" className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent" />
+                  <button data-tour="menu" className="inline-flex h-8 max-w-56 items-center max-[1160px]:max-w-32 max-[800px]:max-w-24 gap-1.5 rounded-full px-2.5 text-[13px] font-medium outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent" />
                 }
               >
                 <span className="truncate">{inWriter ? writer.name : doc ? doc.name : "PDF Toolkit"}</span>
@@ -1232,7 +1235,7 @@ export default function App() {
                     onClick={() => startTask(k)}
                     className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-foreground/80 outline-none transition-[background-color,color,scale] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:stroke-[1.75]"
                   >
-                    <Icon /> <span className="hidden xl:inline">{title}</span>
+                    <Icon /> <span className={cn("hidden", /de|fr/.test(lang) ? "min-[1400px]:inline" : "xl:inline")}>{title}</span>
                   </button>
                 ))}
                 </div>
@@ -1242,10 +1245,11 @@ export default function App() {
                 </ToolButton>
               </>
             )}
-            {doc && writer && (
+            {bothOpen && (
               <>
                 <BarDivider />
                 <Segmented
+                  iconsOnly
                   value={mode}
                   onChange={setMode}
                   options={[
@@ -1260,6 +1264,7 @@ export default function App() {
                 <BarDivider />
                 <div data-tour="view" className="flex">
                 <Segmented
+                  iconsOnly={bothOpen}
                   value={view}
                   onChange={(v) => (setView(v), setSelectedId(null))}
                   options={[
@@ -1283,15 +1288,17 @@ export default function App() {
                   side="bottom"
                   items={[...TASKS.map(({ task: k, title, icon: Icon }) => ({ label: title, icon: <Icon />, onPick: () => void startTask(k) })), { label: t("Confronta con…"), icon: <GitCompare />, onPick: startCompare }, { label: t("Più file insieme…"), icon: <Layers />, onPick: () => setBatchOpen(true) }]}
                 />
-                <ToolMenu
-                  label={t("Aggiungi")}
-                  icon={<FilePlus2 />}
-                  side="bottom"
-                  items={[
-                    { label: t("Aggiungi PDF…"), icon: <FilePlus2 />, onPick: addPdf },
-                    { label: t("Aggiungi immagini…"), icon: <Images />, onPick: addImages },
-                  ]}
-                />
+                <div className={cn("flex", bothOpen && "max-[1000px]:hidden")}>
+                  <ToolMenu
+                    label={t("Aggiungi")}
+                    icon={<FilePlus2 />}
+                    side="bottom"
+                    items={[
+                      { label: t("Aggiungi PDF…"), icon: <FilePlus2 />, onPick: addPdf },
+                      { label: t("Aggiungi immagini…"), icon: <Images />, onPick: addImages },
+                    ]}
+                  />
+                </div>
                 </div>
               </>
             )}
@@ -1310,24 +1317,24 @@ export default function App() {
                     <Stamp />
                   </ToolButton>
                   <BarDivider />
-                  <ToolButton label={t("Riduci")} shortcut="⌘−" onClick={() => zoom(-1)}>
+                  <ToolButton label={t("Riduci")} shortcut="⌘−" className="max-[1000px]:hidden" onClick={() => zoom(-1)}>
                     <Minus />
                   </ToolButton>
                   <button
                     onClick={fitWidth}
                     title={t("Adatta alla larghezza (⌘0)")}
-                    className="h-8 min-w-12 rounded-full px-1 text-[13px] font-medium tabular-nums outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-8 min-w-12 rounded-full px-1 max-[1000px]:hidden text-[13px] font-medium tabular-nums outline-none transition-[background-color] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <TextMorph>{`${Math.round(scale * 100)}%`}</TextMorph>
                   </button>
-                  <ToolButton label={t("Ingrandisci")} shortcut="⌘+" onClick={() => zoom(1)}>
+                  <ToolButton label={t("Ingrandisci")} shortcut="⌘+" className="max-[1000px]:hidden" onClick={() => zoom(1)}>
                     <Plus />
                   </ToolButton>
                   <BarDivider />
                 </>
               )}
               {!inWriter && (
-                <ToolButton label={t("Stampa…")} shortcut="⌘P" disabled={busy} onClick={print}>
+                <ToolButton label={t("Stampa…")} shortcut="⌘P" className="max-[1000px]:hidden" disabled={busy} onClick={print}>
                   <Printer />
                 </ToolButton>
               )}
