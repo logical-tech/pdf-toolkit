@@ -2,7 +2,6 @@
 // Coordinates are PDF points from the top-left of the page as displayed (rotation applied, crop ignored), pages are 1-based.
 // Every change goes through the app's history, one undo step per tool call.
 import type { PDFPageProxy } from "pdfjs-dist";
-import { getDocument } from "pdfjs-dist";
 import {
   NO_STAMPS,
   NOTE_SIZE,
@@ -21,6 +20,7 @@ import {
   type Work,
 } from "@/lib/document";
 import { t } from "@/lib/i18n";
+import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, pageToPng, stampDataUrl } from "@/lib/tools";
 
 export type ToolResult = { content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[]; isError?: boolean; structuredContent?: unknown };
@@ -167,7 +167,7 @@ export function buildTools(ctx: McpContext): Tool[] {
       run: async (a) => {
         need();
         const ref = refAt(a.page);
-        const pdf = await getDocument({ data: await ctx.build([ref]) }).promise;
+        const pdf = await readPdf(await ctx.build([ref]));
         try {
           const png = await pageToPng(await pdf.getPage(1), Number(a.scale ?? 1));
           return { content: [{ type: "image", data: pngBase64(png), mimeType: "image/png" }] };

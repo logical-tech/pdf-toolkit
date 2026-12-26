@@ -267,6 +267,23 @@ test("compressing makes images smaller and leaves them visible", async () => {
   assert.deepEqual(await colours(out, 1, [[250, 600], [50, 600]]), ["red", "white"]);
 });
 
+test("scans in JPEG 2000 and JBIG2 stay visible, also when a redacted page becomes an image", async () => {
+  // A red JPEG 2000 of 16x16 and a JBIG2 made of the page header alone, whose pixels are black by default.
+  const jpx = Buffer.from("/0//UQAvAAAAAAAQAAAAEAAAAAAAAAAAAAAAEAAAABAAAAAAAAAAAAADBwEBBwEBBwEB/1IADAAAAAEBBQQEAAD/XAAjIncedup26na8bwBvAG7iZ0xnTGdkUANQA1BFV9JX0ldh/2QAEQABS2FrYWR1LXY1LjIuMf+QAAoAAAAAAC4AAf+Tx+oGCW4kx/AGBzE6z7AIAceAgICAgICAgICAgICAgID/2Q==", "base64");
+  const jbig2 = Buffer.from("0000000030000100000013" + "00000010000000100000000000000000040000", "hex");
+  const src = await source("scan", (doc) => {
+    const page = doc.addPage(A4);
+    const add = (name: string, bytes: Uint8Array, dict: Record<string, string | number>) =>
+      page.node.setXObject(PDFName.of(name), doc.context.register(PDFRawStream.of(doc.context.obj({ Type: "XObject", Subtype: "Image", Width: 16, Height: 16, ...dict }), bytes)));
+    add("Jpx", jpx, { Filter: "JPXDecode", ColorSpace: "DeviceRGB", BitsPerComponent: 8 });
+    add("Jbig", jbig2, { Filter: "JBIG2Decode", ColorSpace: "DeviceGray", BitsPerComponent: 1 });
+    page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream("q 100 0 0 100 50 600 cm /Jpx Do Q q 100 0 0 100 250 600 cm /Jbig Do Q")));
+  });
+  const pages = refs(src);
+  const redact: Item = { id: "r", page: pages[0].id, kind: "rect", style: "redact", x: 50, y: 700, w: 100, h: 50, color: "#000000" } as Item;
+  assert.deepEqual(await colours(await exportPdf([src], work(pages, { items: [redact] })), 1, [[100, 192], [300, 192], [500, 192]]), ["red", "black", "white"]);
+});
+
 test("page numbers, header and watermark count the pages being saved", async () => {
   const src = await source("a", texts("A", "B"));
   const pages = refs(src).reverse();

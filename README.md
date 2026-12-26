@@ -45,7 +45,7 @@ Stato, versione e rimozione sono in **Impostazioni → Generale**. L'app rimuove
 ## Sviluppo
 
 ```bash
-pnpm install                                   # copia anche i file dell'OCR in public/ocr
+pnpm install                                   # copia anche i file di OCR e pdf.js in public
 pnpm tauri dev
 pnpm test
 ```

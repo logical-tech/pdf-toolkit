@@ -1,5 +1,6 @@
-import { getDocument, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { Compression } from "@/lib/tools";
+import { readPdf } from "@/lib/pdfjs";
 import { locale } from "@/lib/i18n";
 
 // A loaded PDF file. The first source is the "base": its form fields stay live and its pages keep their objects on export.
@@ -153,7 +154,7 @@ export async function loadSource(name: string, bytes: Uint8Array, askPassword: (
   for (;;) {
     try {
       // pdf.js transfers the buffer to its worker, so give it a copy and keep the original for pdf-lib.
-      const pdf = await getDocument({ data: bytes.slice(), password }).promise;
+      const pdf = await readPdf(bytes.slice(), password);
       const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)));
       return { id: crypto.randomUUID(), name, bytes, password, pdf, pages };
     } catch (e) {

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GlobalWorkerOptions, PermissionFlag, getDocument } from "pdfjs-dist";
+import { GlobalWorkerOptions, PermissionFlag } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -100,6 +100,7 @@ import {
 } from "@/lib/document";
 import { useHistory } from "@/lib/history";
 import { openPdf, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
+import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
@@ -462,7 +463,7 @@ export default function App() {
   const exportImages = (ids: string[]) =>
     run(t("Immagini salvate"), async (d, w) => {
       const refs = refsById(ids);
-      const pdf = await getDocument({ data: await build(d, w, refs, { ...options, password: "", restrict: null }) }).promise;
+      const pdf = await readPdf(await build(d, w, refs, { ...options, password: "", restrict: null }));
       const files = [];
       for (const [i, ref] of refs.entries()) files.push({ name: `${baseName}-p${work.pages.indexOf(ref) + 1}.png`, bytes: await pageToPng(await pdf.getPage(i + 1), 2) });
       await pdf.loadingTask.destroy();

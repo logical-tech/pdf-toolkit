@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "node --import ./scripts/test-setup.mjs --test src/lib/*.test.ts src/writer/*.test.ts",
     "tauri": "tauri",
-    "postinstall": "node scripts/copy-ocr-assets.mjs"
+    "postinstall": "node scripts/copy-assets.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

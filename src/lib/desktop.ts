@@ -2,9 +2,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { getDocument } from "pdfjs-dist";
 import { requireGhostscript } from "@/lib/ghostscript";
 import type { OpenedFile } from "@/lib/io";
+import { readPdf } from "@/lib/pdfjs";
 import { pageToPng } from "@/lib/tools";
 
 const baseName = (path: string) => path.split(/[\\/]/).pop()!;
@@ -36,7 +36,7 @@ export const compressWithGhostscript = async (bytes: Uint8Array, strong: boolean
 // Prints a finished PDF: its pages are rendered into a sheet that is the only thing visible while printing.
 export async function printPdf(bytes: Uint8Array) {
   document.getElementById("print-sheet")?.remove();
-  const pdf = await getDocument({ data: bytes }).promise;
+  const pdf = await readPdf(bytes);
   const sheet = document.createElement("div");
   sheet.id = "print-sheet";
   for (let i = 1; i <= pdf.numPages; i++) {

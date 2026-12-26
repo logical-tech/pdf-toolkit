@@ -38,7 +38,11 @@ const addNpm = (name, version, license, texts) => {
   const id = `${name} ${version}`;
   npm.set(id, { id, license: license ?? 'UNKNOWN', texts, source: `https://www.npmjs.com/package/${name}/v/${version}` });
 };
-for (const p of readJson(join(root, 'dist/.vite/license.json'))) addNpm(p.name, p.version, p.identifier, p.text ? [p.text] : []);
+for (const p of readJson(join(root, 'dist/.vite/license.json'))) {
+  // The image decoders copied into public/pdfjs keep their licenses next to them.
+  const decoders = p.name === 'pdfjs-dist' ? licenseTexts(join(root, 'node_modules/pdfjs-dist/wasm')) : [];
+  addNpm(p.name, p.version, p.identifier, [p.text, ...decoders].filter(Boolean));
+}
 
 function addInstalled(name, from, withDependencies) {
   const path = realpathSync(findPackageJSON(name, from)); // pnpm links a package's dependencies next to its real folder

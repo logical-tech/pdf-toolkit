@@ -22,7 +22,7 @@ const element = (node) => ({
 
 Object.assign(globalThis, {
   localStorage: { getItem: (key) => (key === "pdf-toolkit:language" ? "it" : null), setItem() {} },
-  document: { createElement: () => createCanvas(300, 150) },
+  document: { baseURI: new URL("../public/", import.meta.url).href, createElement: () => createCanvas(300, 150) },
   createImageBitmap: async (blob) => Object.assign(await loadImage(Buffer.from(await blob.arrayBuffer())), { close() {} }),
   DOMParser: class {
     parseFromString = (xml) => ({ documentElement: element(new XmlDocument(xml)) });

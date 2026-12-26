@@ -23,7 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Generated: OCR assets (scripts/copy-ocr-assets.mjs)
+# Generated: OCR and PDF decoder files (scripts/copy-assets.mjs)
 public/ocr/
+public/pdfjs/
 .impeccable/review/
 .claude/

@@ -22,6 +22,8 @@ I componenti principali. L'elenco completo, comprese le dipendenze indirette, co
 | Componente | Licenza |
 | --- | --- |
 | PDF.js (pdfjs-dist) | Apache-2.0 |
+| OpenJPEG, dentro PDF.js | BSD-2-Clause |
+| Decodificatore JBIG2 di PDFium, dentro PDF.js | BSD-3-Clause e Apache-2.0 |
 | @cantoo/pdf-lib | MIT |
 | pdfmake, pdfkit, fontkit | MIT |
 | Tiptap, ProseMirror | MIT |
