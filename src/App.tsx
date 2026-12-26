@@ -66,6 +66,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BarDivider, FloatBar, Segmented, ToolButton, ToolMenu } from "@/components/Chrome";
 import { EmptyState } from "@/components/EmptyState";
+import { NearPage } from "@/components/NearPage";
 import { PdfPage, type Tool } from "@/components/PdfPage";
 import { findInItems } from "@/components/PageText";
 import { PagesView, type CleanOptions } from "@/components/PagesView";
@@ -1035,32 +1036,38 @@ export default function App() {
             />
           ) : (
             <div className="flex min-w-fit flex-col items-center gap-8 px-20 pt-20 pb-32" onPointerDown={(e) => e.target === e.currentTarget && setSelectedId(null)}>
-              {work.pages.map((ref, i) => (
-                <PdfPage
-                  key={ref.id}
-                  pageRef={ref}
-                  page={pageProxy(doc.sources, ref)}
-                  number={i + 1}
-                  scale={scale}
-                  items={work.items.filter((it) => it.page === ref.id)}
-                  stamps={stampItems.filter((s) => s.page === ref.id)}
-                  fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
-                  values={(f) => work.edits[f.name] ?? f.initial}
-                  tool={tool}
-                  selectedId={selectedId}
-                  editingId={editingId}
-                  query={search?.query ?? ""}
-                  activeMatch={hit?.page === ref.id ? hit.k : null}
-                  nextFieldName={nextFieldName}
-                  onSelect={setSelectedId}
-                  onEdit={endEdit}
-                  onAdd={add}
-                  onChange={update}
-                  onRemove={remove}
-                  onField={(name, v) => setWork((w) => ({ ...w, edits: { ...w.edits, [name]: v } }), `field:${name}`)}
-                  onLink={(l) => followLink(l, ref.id)}
-                />
-              ))}
+              {work.pages.map((ref, i) => {
+                const page = pageProxy(doc.sources, ref);
+                const { width, height } = visibleSize(page, ref);
+                return (
+                  <NearPage key={ref.id} id={ref.id} number={i + 1} width={width * scale} height={height * scale}>
+                    {() => (
+                      <PdfPage
+                        pageRef={ref}
+                        page={page}
+                        scale={scale}
+                        items={work.items.filter((it) => it.page === ref.id)}
+                        stamps={stampItems.filter((s) => s.page === ref.id)}
+                        fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
+                        values={(f) => work.edits[f.name] ?? f.initial}
+                        tool={tool}
+                        selectedId={selectedId}
+                        editingId={editingId}
+                        query={search?.query ?? ""}
+                        activeMatch={hit?.page === ref.id ? hit.k : null}
+                        nextFieldName={nextFieldName}
+                        onSelect={setSelectedId}
+                        onEdit={endEdit}
+                        onAdd={add}
+                        onChange={update}
+                        onRemove={remove}
+                        onField={(name, v) => setWork((w) => ({ ...w, edits: { ...w.edits, [name]: v } }), `field:${name}`)}
+                        onLink={(l) => followLink(l, ref.id)}
+                      />
+                    )}
+                  </NearPage>
+                );
+              })}
             </div>
           )}
         </main>

@@ -37,7 +37,6 @@ export type Tool =
 type Props = {
   pageRef: PageRef;
   page: PDFPageProxy;
-  number: number;
   scale: number;
   items: Item[];
   stamps: TextItem[];
@@ -61,7 +60,7 @@ type Props = {
 const SHAPE_SIZE: Record<Exclude<ShapeKind, "ink">, [number, number]> = { line: [120, 12], arrow: [120, 16], rect: [120, 80], ellipse: [120, 80] };
 
 export function PdfPage(props: Props) {
-  const { pageRef, page, number, scale, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
+  const { pageRef, page, scale, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
   const vp = viewportOf(page, pageRef, scale);
   const crop = cropOf(pageRef);
   const selected = items.find((it) => it.id === selectedId);
@@ -121,7 +120,7 @@ export function PdfPage(props: Props) {
   };
 
   return (
-    <div className="flex flex-col items-center gap-3" data-page-id={pageRef.id}>
+    <>
       {/* The crop is a window over the full page: everything inside keeps uncropped page coordinates. */}
       <div className="paper relative shrink-0 overflow-hidden" style={{ width: vp.width - (crop.left + crop.right) * scale, height: vp.height - (crop.top + crop.bottom) * scale }}>
         <div
@@ -165,8 +164,7 @@ export function PdfPage(props: Props) {
           )}
         </div>
       </div>
-      <span className="text-xs text-muted-foreground tabular-nums">{number}</span>
-    </div>
+    </>
   );
 }
 
