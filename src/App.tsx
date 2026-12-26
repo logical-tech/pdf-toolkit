@@ -570,8 +570,21 @@ export default function App() {
   const setPages = (next: PageRef[]) => {
     if (!doc) return;
     if (next.some((p) => work.ocr[p.id] && work.pages.find((q) => q.id === p.id)?.rotation !== p.rotation)) toast(t("Pagina ruotata: riesegui l'OCR su quella pagina"));
-    setWork((w) => withPages(w, doc.sources, next), "pages");
+    const gone = work.pages.length - next.length;
+    setWork((w) => withPages(w, doc.sources, next), gone > 0 ? `remove:${next.length}` : "pages");
+    if (gone > 0)
+      setTimeout(() => {
+        const id = toast(gone === 1 ? t("Pagina eliminata") : t("{n} pagine eliminate", { n: gone }), { action: { label: t("Annulla"), onClick: history.undo } });
+        removedPages.current = { id, work: workRef.current };
+      });
   };
+  // The notice's "Annulla" is only right until something else changes.
+  const removedPages = useRef<{ id: string | number; work: Work } | null>(null);
+  useEffect(() => {
+    if (!removedPages.current || removedPages.current.work === work) return;
+    toast.dismiss(removedPages.current.id);
+    removedPages.current = null;
+  }, [work]);
 
   const insertBlank = async (afterId: string | null) => {
     if (!doc) return;
