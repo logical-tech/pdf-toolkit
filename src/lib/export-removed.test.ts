@@ -301,3 +301,28 @@ test("what the user writes on top of a black box stays readable", async () => {
   assert.equal(await white([redact(page.id)]), 0);
   assert.ok((await white([redact(page.id), label])) > 50);
 });
+
+test("cleaning the file also removes scripts, attached files and names inside pages and fields", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Testo")(doc);
+    const page = doc.getPages()[0];
+    const js = (w: string, next?: object) => ({ S: "JavaScript", JS: PDFString.of(`SEGRETO-${w}`), ...(next && { Next: next }) });
+    const url = { S: "URI", URI: PDFString.of("https://example.com/ok") };
+    const note = add(doc, { Type: "Annot", Subtype: "Text", Rect: box, T: hex("SEGRETO-who"), Contents: hex("Nota che resta") });
+    page.node.addAnnot(note);
+    page.node.addAnnot(add(doc, { Type: "Annot", Subtype: "FileAttachment", Rect: box, FS: { Type: "Filespec", F: PDFString.of("SEGRETO-name"), EF: { F: data(doc, "SEGRETO-file") } } }));
+    page.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, AA: { E: js("hover") }, A: { ...url, Next: [js("next"), js("next2", js("next3"))] } }));
+    page.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box, A: js("click", js("after")) }));
+    page.node.addAnnot(add(doc, { Type: "Annot", Subtype: "Screen", Rect: box, A: { S: "Rendition", OP: 0, JS: PDFString.of("SEGRETO-rendition") } }));
+    const field = doc.getForm().createTextField("campo");
+    field.setText("valore");
+    field.addToPage(page, { x: 60, y: 300, width: 100, height: 20 });
+    field.acroField.dict.set(N("AA"), doc.context.obj({ K: js("keystroke"), C: js("calculate") } as never));
+  });
+  const out = await exportPdf([src], work(refs(src)), { sanitize: true });
+  const found = await everything(out);
+  assert.deepEqual(secrets(found), []);
+  for (const kept of ["Nota che resta", "https://example.com/ok"]) assert.ok(found.includes(kept), kept);
+  assert.equal((await PDFDocument.load(out)).getForm().getTextField("campo").getText(), "valore");
+  assert.equal(secrets(await everything(await exportPdf([src], work(refs(src))))).length, 12, "nothing is removed unless asked");
+});

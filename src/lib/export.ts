@@ -344,21 +344,34 @@ function dropUnreachable(doc: PDFDocument) {
 
 // Metadata, scripts, attachments and private application data that travel unseen with a PDF.
 function sanitize(doc: PDFDocument) {
-  for (const key of ["OpenAction", "AA", "Names"]) doc.catalog.delete(N(key));
-  // Attached files and metadata can hang from any object, not only from the document.
-  for (const [, o] of doc.context.enumerateIndirectObjects()) {
-    const dict = o instanceof PDFStream ? o.dict : o;
-    if (dict instanceof PDFDict) for (const key of ["AF", "Metadata", "PieceInfo"]) dict.delete(N(key));
-  }
+  for (const key of ["OpenAction", "Names"]) doc.catalog.delete(N(key));
   const info = doc.context.lookup(doc.context.trailerInfo.Info);
   if (info instanceof PDFDict) for (const key of info.keys()) info.delete(key);
+  const value = (o: PDFObject) => (o instanceof PDFRef ? doc.context.lookup(o) : o);
+  const isScript = (o: PDFObject | undefined) => o instanceof PDFDict && o.get(N("S")) === N("JavaScript");
+  const hidden = ["AA", "AF", "EF", "JS", "Metadata", "PieceInfo"].map((k) => N(k));
+  // They can hang from any object: pages, fields, annotations, pictures, a chain of actions.
+  const clean = (o: PDFObject) => {
+    if (o instanceof PDFArray) for (let i = o.size() - 1; i >= 0; i--) isScript(value(o.get(i))) ? o.remove(i) : clean(o.get(i));
+    const dict = o instanceof PDFStream ? o.dict : o;
+    if (!(dict instanceof PDFDict)) return;
+    for (const [k, v] of dict.entries()) {
+      const target = value(v);
+      // A font may happen to be called "AA" in a page's resources.
+      const font = target instanceof PDFDict && target.get(N("Type")) === N("Font");
+      if ((hidden.includes(k) && !font) || isScript(target)) dict.delete(k);
+      else clean(v);
+    }
+  };
+  for (const [, o] of doc.context.enumerateIndirectObjects()) clean(o);
   for (const page of doc.getPages()) {
-    page.node.delete(N("AA"));
     const annots = page.node.Annots();
-    for (const ref of annots?.asArray() ?? []) {
-      const a = doc.context.lookup(ref);
-      const action = a instanceof PDFDict ? a.lookup(N("A")) : undefined;
-      if (a instanceof PDFDict && action instanceof PDFDict && action.get(N("S")) === N("JavaScript")) a.delete(N("A"));
+    for (let i = (annots?.size() ?? 0) - 1; i >= 0; i--) {
+      const a = annots!.lookup(i);
+      if (!(a instanceof PDFDict)) continue;
+      const kind = a.get(N("Subtype"));
+      if (kind === N("FileAttachment")) annots!.remove(i);
+      else if (kind !== N("Widget")) a.delete(N("T")); // who wrote the comment; on a field it is the field's name
     }
   }
 }
