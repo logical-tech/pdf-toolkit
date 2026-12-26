@@ -18,30 +18,22 @@ function WaitFor([scriptblock]$condition, $seconds = 30) {
 function Probe { $r = (& node packaging\msix\probe.mjs @args 2>&1 | Out-String).Trim(); Say "probe $($args[0]): $r"; $r }
 
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System; using System.ComponentModel; using System.Runtime.InteropServices;
 public static class Shell {
-  [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IActivation {
-    void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string app, [MarshalAs(UnmanagedType.LPWStr)] string args, int options, out uint pid);
-    void ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string app, IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string verb, out uint pid);
-  }
-  [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] class Activation { }
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IntPtr item);
-  [DllImport("shell32.dll", PreserveSig = false)] static extern void SHCreateShellItemArrayFromShellItem(IntPtr item, ref Guid iid, out IntPtr items);
-  // What Explorer does when the user picks the app to open a file, whatever the default app is.
-  public static void OpenWith(string app, string path) {
-    Guid item = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), array = new Guid("b63ea76d-1f85-456f-a19c-48159efa858b");
-    IntPtr one, all; uint pid;
-    SHCreateItemFromParsingName(path, IntPtr.Zero, ref item, out one);
-    SHCreateShellItemArrayFromShellItem(one, ref array, out all);
-    ((IActivation)new Activation()).ActivateForFile(app, all, "open", out pid);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct Execute { public int size; public uint mask; public IntPtr window; public string verb, file, parameters, directory; public int show; public IntPtr instance, ids; public string type; public IntPtr key; public uint hotKey; public IntPtr icon, process; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteExW(ref Execute info);
+  // Opens a file with one of the programs in its "Open with" list, whatever the default is.
+  public static void OpenWith(string type, string file) {
+    var info = new Execute { mask = 0x501, file = file, show = 1, type = type }; // class name, no error window, wait for the launch
+    info.size = Marshal.SizeOf(info);
+    if (!ShellExecuteExW(ref info)) throw new Win32Exception();
   }
 }
 '@
 function Package { Get-AppxPackage $name }
 function InstallMsix($file) { Add-AppxPackage "out\signed\$file.msix" -ErrorAction Stop }
-function AppId { "$((Package).PackageFamilyName)!App" }
-function StartMsix { Start-Process "shell:AppsFolder\$(AppId)" }
+function StartMsix { Start-Process "shell:AppsFolder\$((Package).PackageFamilyName)!App" }
 function StopApp {
   # A normal close lets WebView2 write its data to disk; the next start must not race its shutdown.
   Get-Process pdf-toolkit -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }

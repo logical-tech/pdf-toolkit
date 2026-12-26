@@ -19,7 +19,7 @@ foreach ($extension in '.pdf', '.p7m', '.lptk') { Check "$extension opens with t
 $pdf = "$env:PUBLIC\Documents\modulo.pdf"
 Copy-Item modulo-test-campi.pdf $pdf -Force
 $before = (Get-FileHash $pdf).Hash
-[Shell]::OpenWith((AppId), $pdf)
+[Shell]::OpenWith((Handlers '.pdf'), $pdf)
 $form = Probe fill 'Mario Rossi'
 Check 'the PDF opens with its form' { $form -match '"filled":true' }
 Check 'the PDF is saved' { WaitFor { (Get-FileHash $pdf).Hash -ne $before } }

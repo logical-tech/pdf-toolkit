@@ -13,7 +13,7 @@ if (cmd === "fields") {
 }
 
 async function connect() {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 30; i++) {
     const pages = await fetch("http://127.0.0.1:9222/json").then((r) => r.json(), () => []);
     const page = pages.find((p) => p.type === "page" && p.url.includes("tauri.localhost"));
     if (page) return new WebSocket(page.webSocketDebuggerUrl);
