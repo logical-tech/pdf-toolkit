@@ -223,6 +223,12 @@ export default function App() {
   const marks = useMemo(() => ({ check: markDataUrl("check"), cross: markDataUrl("cross") }), []);
   const baseName = doc ? doc.name.replace(/\.pdf$/i, "") : "";
   const stampItems = useMemo(() => (doc ? expandStamps(work.stamps, work.pages, doc.sources, doc.name) : []), [doc, work.stamps, work.pages]);
+  const pageContent = (ref: PageRef) => ({
+    items: work.items.filter((it) => it.page === ref.id),
+    stamps: stampItems.filter((s) => s.page === ref.id),
+    fields: doc && ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : [],
+    values: (f: Field) => work.edits[f.name] ?? f.initial,
+  });
   const bookmarks = work.bookmarks ?? doc?.outline ?? [];
   const dirty = !!doc && work !== savedWork;
   const writerDirty = !!writer?.file && writer.file !== writer.saved;
@@ -1028,6 +1034,7 @@ export default function App() {
             <PagesView
               sources={doc.sources}
               pages={work.pages}
+              content={pageContent}
               onPages={setPages}
               onAddPdf={addPdf}
               onAddImages={addImages}
@@ -1052,10 +1059,7 @@ export default function App() {
                         page={page}
                         scale={scale}
                         drawn={near}
-                        items={work.items.filter((it) => it.page === ref.id)}
-                        stamps={stampItems.filter((s) => s.page === ref.id)}
-                        fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
-                        values={(f) => work.edits[f.name] ?? f.initial}
+                        {...pageContent(ref)}
                         tool={tool}
                         selectedId={selectedId}
                         editingId={editingId}

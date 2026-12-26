@@ -171,6 +171,29 @@ export function PdfPage(props: Props) {
   );
 }
 
+const ignore = () => {};
+type PreviewProps = Pick<Props, "pageRef" | "page" | "scale" | "items" | "stamps" | "fields" | "values">;
+
+/** The page as it will be saved, to look at only: what the editor adds is drawn over the bitmap, like in `PdfPage`. */
+export function PagePreview({ pageRef, page, scale, items, stamps, fields, values }: PreviewProps) {
+  const vp = viewportOf(page, pageRef, scale);
+  const crop = cropOf(pageRef);
+  return (
+    <div inert className="absolute" style={{ left: -crop.left * scale, top: -crop.top * scale, width: vp.width, height: vp.height }}>
+      <PageCanvas page={page} viewport={vp} />
+      {fields.map((f, i) => values(f) !== f.initial && <FieldInput key={i} preview field={f} value={values(f)} vp={vp} scale={scale} onChange={ignore} />)}
+      {stamps.map((s) => (
+        <div key={s.id} className="absolute" style={textStyle(s, scale)}>
+          {s.text}
+        </div>
+      ))}
+      {items.map((it) => (
+        <OverlayItem key={it.id} item={it} scale={scale} selected={false} editing={false} onSelect={ignore} onEdit={ignore} onChange={ignore} onRemove={ignore} />
+      ))}
+    </div>
+  );
+}
+
 // A freehand stroke becomes a path relative to its own bounding box, smoothed through the midpoints of the samples.
 function inkFromPoints(pts: [number, number][], width: number) {
   const pad = width;
@@ -349,10 +372,11 @@ function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; 
   );
 }
 
-function FieldInput({ field: f, value, vp, scale, onChange }: { field: Field; value: FieldValue; vp: PageViewport; scale: number; onChange: (v: FieldValue) => void }) {
+// `preview` covers the old value in the bitmap but not the field's border.
+function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview?: boolean; field: Field; value: FieldValue; vp: PageViewport; scale: number; onChange: (v: FieldValue) => void }) {
   const [x1, y1] = vp.convertToViewportPoint(f.rect[0], f.rect[1]);
   const [x2, y2] = vp.convertToViewportPoint(f.rect[2], f.rect[3]);
-  const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+  const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
   const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
 

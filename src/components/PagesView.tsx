@@ -6,8 +6,8 @@ import { BarDivider, FloatBar, ToolButton } from "@/components/Chrome";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PageCanvas } from "@/components/PageCanvas";
-import { cropOf, movePages, pageProxy, viewportOf, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
+import { PagePreview } from "@/components/PdfPage";
+import { cropOf, movePages, pageProxy, visibleSize, type Crop, type PageRef, type Source } from "@/lib/document";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { OptionGroup, OptionRow } from "@/components/Chrome";
@@ -21,6 +21,8 @@ const THUMB_W = 200;
 type Props = {
   sources: Source[];
   pages: PageRef[];
+  /** What the editor added to a page. */
+  content: (ref: PageRef) => Pick<React.ComponentProps<typeof PagePreview>, "items" | "stamps" | "fields" | "values">;
   onPages: (pages: PageRef[]) => void;
   onAddPdf: () => void;
   onAddImages: () => void;
@@ -36,7 +38,7 @@ type Props = {
 export type CleanOptions = { deskew: boolean; grayscale: boolean; whiten: boolean };
 const MM = 72 / 25.4;
 
-export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onExtract, onSplit, onExportImages, onBlank, onDuplicate, onClean, onOcr }: Props) {
+export function PagesView({ sources, pages, content, onPages, onAddPdf, onAddImages, onExtract, onSplit, onExportImages, onBlank, onDuplicate, onClean, onOcr }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -92,8 +94,6 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
           const page = pageProxy(sources, ref);
           const unit = visibleSize(page, ref);
           const k = THUMB_W / Math.max(unit.width, unit.height);
-          const vp = viewportOf(page, ref, k);
-          const c = cropOf(ref);
           const isSel = selected.has(ref.id);
           return (
             <div
@@ -130,9 +130,7 @@ export function PagesView({ sources, pages, onPages, onAddPdf, onAddImages, onEx
                   )}
                   style={{ width: unit.width * k, height: unit.height * k }}
                 >
-                  <div className="absolute" style={{ left: -c.left * k, top: -c.top * k, width: vp.width, height: vp.height }}>
-                    <PageCanvas page={page} viewport={vp} />
-                  </div>
+                  <PagePreview pageRef={ref} page={page} scale={k} {...content(ref)} />
                 </div>
               </div>
               <span className={cn("rounded-full px-2 py-0.5 text-xs tabular-nums transition-colors duration-150", isSel ? "bg-ink text-ink-foreground" : "text-muted-foreground")}>{i + 1}</span>
