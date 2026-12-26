@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GlobalWorkerOptions, PermissionFlag, getDocument } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { isTauri } from "@tauri-apps/api/core";
@@ -97,7 +97,6 @@ import {
   type Source,
   type Work,
 } from "@/lib/document";
-import { exportPdf } from "@/lib/export";
 import { useHistory } from "@/lib/history";
 import { openPdf, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
@@ -116,12 +115,16 @@ import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
 import { cn } from "@/lib/utils";
 import { locale, t } from "@/lib/i18n";
-import { WriterView, type WriterHandle } from "@/writer/WriterView";
+import type { WriterHandle } from "@/writer/api";
 import { parse as parseLptk, saveLptk, saveLptkAs, type LptkFile } from "@/writer/file";
 import { CompanySettings } from "@/writer/company";
 import { writerTools } from "@/writer/mcp";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
+
+// The text editor loads when the first document opens.
+const loadWriter = () => import("@/writer/WriterView");
+const WriterView = lazy(async () => ({ default: (await loadWriter()).WriterView }));
 
 // `path` is the file "Salva" overwrites; documents built from drops, images or a .p7m have none until "Salva come".
 // Sources and the file's own outline never change after opening; everything editable lives in `Work`, with history.
@@ -305,6 +308,7 @@ export default function App() {
 
   const openWriter = async (next: { file: LptkFile | null; path?: string; name: string; saved: LptkFile | null }) => {
     if (!(await confirmDiscard(writerDirty))) return false;
+    await loadWriter();
     setWriter(next);
     setMode("writer");
     if (next.path) setRecent(pushRecent(next.path));
@@ -387,8 +391,8 @@ export default function App() {
       setBusy(false);
     }
   };
-  const build = (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
-    exportPdf(d.sources, { ...w, pages, items: [...w.items, ...expandStamps(w.stamps, pages, d.sources, d.name)] }, opts);
+  const build = async (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
+    (await import("@/lib/export")).exportPdf(d.sources, { ...w, pages, items: [...w.items, ...expandStamps(w.stamps, pages, d.sources, d.name)] }, opts);
   const buildAll = async (d: Doc, w: Work, opts: Partial<ExportOptions>) => {
     const bytes = await build(d, w, w.pages, opts);
     return opts.pdfa ? convertPdfa(bytes) : bytes;
@@ -1064,7 +1068,9 @@ export default function App() {
         {/* Kept mounted while the PDF is on screen, so switching back keeps the cursor and the undo history. */}
         {writer && (
           <div className={cn("absolute inset-0 bg-canvas", !inWriter && "hidden")}>
-            <WriterView ref={writerRef} file={writer.file} onChange={(file) => setWriter((w) => w && { ...w, file })} onExportPdf={exportWriterPdf} />
+            <Suspense>
+              <WriterView ref={writerRef} file={writer.file} onChange={(file) => setWriter((w) => w && { ...w, file })} onExportPdf={exportWriterPdf} />
+            </Suspense>
           </div>
         )}
 

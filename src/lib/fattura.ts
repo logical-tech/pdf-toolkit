@@ -1,4 +1,3 @@
-import { PDFDocument } from "@cantoo/pdf-lib";
 import type { Content, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
 import { locale, t } from "./i18n.ts";
 
@@ -235,7 +234,7 @@ export function fatturaDoc(f: Fattura): TDocumentDefinitions {
 export async function fatturaToPdf(xmlBytes: Uint8Array, name: string): Promise<{ pdf: Uint8Array; pdfs: { name: string; bytes: Uint8Array }[] }> {
   const f = parseFattura(new TextDecoder().decode(xmlBytes));
   // Loaded on first use, like the writer's export: pdfmake and its fonts weigh ~3 MB.
-  const [{ default: pdfMake }, { default: vfs }] = await Promise.all([import("pdfmake/build/pdfmake.js"), import("pdfmake/build/vfs_fonts.js")]);
+  const [{ PDFDocument }, { default: pdfMake }, { default: vfs }] = await Promise.all([import("@cantoo/pdf-lib"), import("pdfmake/build/pdfmake.js"), import("pdfmake/build/vfs_fonts.js")]);
   pdfMake.addVirtualFileSystem(vfs);
   const made: Uint8Array = await pdfMake.createPdf(fatturaDoc(f)).getBuffer();
   const doc = await PDFDocument.load(made);

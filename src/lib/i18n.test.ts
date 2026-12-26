@@ -21,10 +21,11 @@ export function sourceKeys(): Set<string> {
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-test("every language translates every string, keeping its placeholders", () => {
+test("every language translates every string, keeping its placeholders", async () => {
   const keys = sourceKeys();
   assert.ok(keys.size > 100, `only ${keys.size} keys found`);
-  for (const [lang, dict] of Object.entries(DICTS)) {
+  for (const [lang, load] of Object.entries(DICTS)) {
+    const { default: dict } = await load();
     const missing = [...keys].filter((k) => !(k in dict));
     assert.deepEqual(missing, [], `${lang}: missing translations`);
     for (const k of keys) assert.deepEqual(placeholders(dict[k]), placeholders(k), `${lang}: placeholders differ for "${k}"`);

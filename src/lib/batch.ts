@@ -1,5 +1,4 @@
 import { DEFAULT_OPTIONS, loadSource, viewportOf, type PageRef, type Work } from "@/lib/document";
-import { exportPdf } from "@/lib/export";
 import { compressWithGhostscript, convertPdfa } from "@/lib/desktop";
 import { extractP7m } from "@/lib/p7m";
 import { ocrCanvas } from "@/lib/ocr";
@@ -29,6 +28,7 @@ export async function runBatch(name: string, input: Uint8Array, op: BatchOp): Pr
         work.ocr[ref.id] = (await ocrCanvas(canvas)).map((w) => ({ text: w.text, x: w.x0 / 2, y: w.y0 / 2, w: (w.x1 - w.x0) / 2, h: (w.y1 - w.y0) / 2 }));
       }
     }
+    const { exportPdf } = await import("@/lib/export");
     let out = await exportPdf([src], work, { ...DEFAULT_OPTIONS, compress: op.kind === "compress" ? op.level : null });
     if (op.kind === "compress" && op.full) {
       const gs = await compressWithGhostscript(out, op.level === "strong").catch(() => null);
