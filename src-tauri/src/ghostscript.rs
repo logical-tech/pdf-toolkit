@@ -85,6 +85,10 @@ fn path_dirs() -> Vec<PathBuf> {
 }
 
 fn source() -> Source {
+    // The Store package only points to Artifex's page: Store policy 10.2.3 limits installing other makers' software.
+    if crate::packaged() {
+        return Source::Manual;
+    }
     source_for(std::env::consts::OS, &path_dirs(), Path::is_file)
 }
 
@@ -237,7 +241,7 @@ fn status() -> Status {
     };
     let macos = || command_output("/usr/bin/sw_vers", "-productVersion").unwrap_or_default();
     Status {
-        ours: path.is_some() && ours(&record()) == path.as_deref().and_then(|p| std::fs::canonicalize(p).ok()),
+        ours: !crate::packaged() && path.is_some() && ours(&record()) == path.as_deref().and_then(|p| std::fs::canonicalize(p).ok()),
         builds: source == "homebrew" && homebrew_builds(std::env::consts::ARCH, &macos()),
         path,
         version,

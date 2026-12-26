@@ -20,10 +20,11 @@ import {
 } from "@/lib/ghostscript";
 import { t } from "@/lib/i18n";
 
+const DOWNLOADS = "https://ghostscript.com/releases/gsdnld.html";
 const RELEASES = "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases";
 
 function origin(s: GhostscriptStatus) {
-  if (s.source === "artifex") return t("Circa {n} MB, dalle release di Artifex su GitHub", { n: Math.round(s.download_bytes / 1e6) });
+  if (s.os === "windows") return t("Circa {n} MB, dalle release di Artifex su GitHub", { n: Math.round(s.download_bytes / 1e6) });
   if (s.os === "macos") return s.builds ? t("Da Homebrew, che su questo Mac lo compila: può volerci molto tempo") : t("Circa 43 MB da Homebrew, più le librerie che mancano");
   return t("Dai pacchetti della tua distribuzione, che decide la dimensione");
 }
@@ -32,6 +33,7 @@ function howTo(s: GhostscriptStatus) {
   if (s.source === "artifex") return t("PDF Toolkit scarica il pacchetto di Artifex, controlla che sia quello originale e ne copia Ghostscript nella tua cartella utente. Se mancano le librerie Microsoft Visual C++, avvia il loro installer, che è nello stesso pacchetto: Windows ti chiederà il permesso di amministratore.");
   if (s.source === "homebrew") return t("Artifex non pubblica una versione per Mac e consiglia Homebrew, che hai già. Homebrew può aggiornare anche le librerie collegate. PDF Toolkit eseguirà questo comando:");
   if (s.source === "packages") return t("Il sistema ti chiederà la password di amministratore. PDF Toolkit eseguirà questo comando:");
+  if (s.os === "windows") return t("Scarica l'installer per Windows a 64 bit dalla pagina di Artifex, aprilo e poi torna qui.");
   if (s.os === "macos") return t("Artifex non pubblica una versione per Mac e consiglia Homebrew o MacPorts. Installa Homebrew dal suo sito, poi esegui questo comando nel Terminale e torna qui:");
   return t("Installa il pacchetto ghostscript con il gestore di pacchetti della tua distribuzione, poi torna qui.");
 }
@@ -141,6 +143,11 @@ export function GhostscriptDialog() {
               {t("Apri il sito di Homebrew")}
             </Button>
           )}
+          {manual && status.os === "windows" && (
+            <Button variant="secondary" className="h-9 rounded-full px-4" onClick={() => openExternal(DOWNLOADS)}>
+              {t("Apri la pagina di download")}
+            </Button>
+          )}
           <Button ref={primary} className="h-9 rounded-full px-4" disabled={working} onClick={install}>
             {working && <Loader2 className="animate-spin" />}
             {step.kind === "error" ? t("Riprova") : manual ? t("L'ho installato") : status.source === "artifex" ? t("Scarica e installa") : t("Installa")}
@@ -175,7 +182,7 @@ export function GhostscriptRow() {
     <OptionRow label="Ghostscript" hint={hint}>
       {status && !status.path && (
         <Button variant="secondary" className="h-8 rounded-full px-3" onClick={() => requireGhostscript().then(refresh, () => {})}>
-          {t("Installa…")}
+          {status.source === "manual" && status.os === "windows" ? t("Mostra") : t("Installa…")}
         </Button>
       )}
       {status?.ours && (

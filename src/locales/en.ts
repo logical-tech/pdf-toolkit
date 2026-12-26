@@ -690,4 +690,6 @@ export default {
   "Il file scaricato è diverso da quello pubblicato da Artifex. È stato eliminato senza eseguirlo.": "The downloaded file differs from the one Artifex published. It was deleted without running it.",
   "Ghostscript non risulta installato su questo computer.": "Ghostscript does not appear to be installed on this computer.",
   "Ghostscript non è installato, il file non è stato salvato.": "Ghostscript is not installed, so the file was not saved.",
+  "Scarica l'installer per Windows a 64 bit dalla pagina di Artifex, aprilo e poi torna qui.": "Download the 64-bit Windows installer from Artifex's page, run it, then come back here.",
+  "Apri la pagina di download": "Open the Download Page",
 } as Record<string, string>;
