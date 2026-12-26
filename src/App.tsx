@@ -716,7 +716,12 @@ export default function App() {
     extraTools: () =>
       writerTools({
         handle: () => writerRef.current,
-        create: (file) => openWriter({ file, name: file.title, saved: null }),
+        create: async (file) => {
+          if (!(await openWriter({ file, name: file.title, saved: null }))) return false;
+          // The first document also mounts the editor: the assistant's next call needs it ready.
+          for (let i = 0; i < 100 && !writerRef.current?.getFile(); i++) await new Promise((r) => setTimeout(r, 20));
+          return true;
+        },
         save: async () => {
           const where = await saveWriter();
           return where ? `Salvato in ${where}.` : "Salvataggio annullato dall'utente.";
