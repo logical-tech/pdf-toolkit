@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { extractP7m } from "./p7m.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "p7m-"));
+after(() => rmSync(dir, { recursive: true }));
 const f = (name: string) => join(dir, name);
 const openssl = (...args: string[]) => {
-  const r = spawnSync("/usr/bin/openssl", args, { encoding: "utf8" });
+  const r = spawnSync("openssl", args, { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 };
 const sign = (input: string, output: string, ...opts: string[]) => {
