@@ -77,20 +77,34 @@ function clonePage(doc: PDFDocument, page: PDFPage): PDFPage {
   return PDFPage.of(node, doc.context.register(node), doc);
 }
 
-// Empty dropped pages (outlines or the structure tree may still point at them) and drop form fields that only lived there.
-function stripPages(doc: PDFDocument, dropped: PDFPage[]) {
-  if (!dropped.length) return;
-  const tags = new Set(dropped.map((p) => p.ref.tag));
+// Empty every page that is not in the saved list: outlines, links and the structure tree may still point at it, also from
+// pages copied from another file. Form fields and accessibility texts that belonged to those pages go with them.
+function stripPages(doc: PDFDocument, kept: PDFPage[]) {
+  const keep = new Set(kept.map((p) => p.ref.tag));
+  const dropped = new Map(doc.context.enumerateIndirectObjects().flatMap(([ref, o]) => (o instanceof PDFPageLeaf && !keep.has(ref.tag) ? [[ref.tag, o] as const] : [])));
+  if (!dropped.size) return;
   const acroForm = doc.getForm().acroForm;
   for (const [field] of acroForm.getFields()) {
     if (!(field instanceof PDFAcroTerminal)) continue;
     const widgets = field.getWidgets();
-    if (widgets.length && widgets.every((w) => w.P() && tags.has(w.P()!.tag))) acroForm.removeField(field);
+    if (widgets.length && widgets.every((w) => w.P() && dropped.has(w.P()!.tag))) acroForm.removeField(field);
   }
-  for (const page of dropped) {
-    page.node.set(N("Contents"), doc.context.obj([]));
-    for (const key of ["Resources", "Annots", "Thumb", "B"]) page.node.delete(N(key));
-  }
+  const seen = new Set<PDFDict>();
+  // Whether any of the element's content is on a dropped page; its texts are deleted when it is.
+  const scrub = (node: unknown, page?: string): boolean => {
+    const o = node instanceof PDFRef ? doc.context.lookup(node) : node;
+    if (o instanceof PDFArray) return o.asArray().map((k) => scrub(k, page)).includes(true);
+    if (!(o instanceof PDFDict)) return !page || dropped.has(page);
+    if (seen.has(o)) return false;
+    seen.add(o);
+    const pg = o.get(N("Pg"));
+    const own = pg instanceof PDFRef ? pg.tag : page;
+    const hit = o.has(N("K")) ? scrub(o.get(N("K")), own) : !own || dropped.has(own);
+    if (hit) for (const key of ["ActualText", "Alt", "E", "T", "A"]) o.delete(N(key));
+    return hit;
+  };
+  scrub(doc.catalog.get(N("StructTreeRoot")));
+  for (const node of dropped.values()) for (const key of node.keys()) if (!["Type", "Parent", "MediaBox"].includes(key.decodeText())) node.delete(key);
 }
 
 // pdf-lib writes every object it ever loaded, reachable or not; keep only what the trailer still reaches.
@@ -113,11 +127,16 @@ function dropUnreachable(doc: PDFDocument) {
 
 // Metadata, scripts, attachments and private application data that travel unseen with a PDF.
 function sanitize(doc: PDFDocument) {
-  for (const key of ["Metadata", "OpenAction", "AA", "PieceInfo", "Names"]) doc.catalog.delete(N(key));
+  for (const key of ["OpenAction", "AA", "Names"]) doc.catalog.delete(N(key));
+  // Attached files and metadata can hang from any object, not only from the document.
+  for (const [, o] of doc.context.enumerateIndirectObjects()) {
+    const dict = o instanceof PDFStream ? o.dict : o;
+    if (dict instanceof PDFDict) for (const key of ["AF", "Metadata", "PieceInfo"]) dict.delete(N(key));
+  }
   const info = doc.context.lookup(doc.context.trailerInfo.Info);
   if (info instanceof PDFDict) for (const key of info.keys()) info.delete(key);
   for (const page of doc.getPages()) {
-    for (const key of ["AA", "PieceInfo"]) page.node.delete(N(key));
+    page.node.delete(N("AA"));
     const annots = page.node.Annots();
     for (const ref of annots?.asArray() ?? []) {
       const a = doc.context.lookup(ref);
@@ -351,15 +370,13 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
 
   if (layout !== "original") {
     const sheets = await relayout(doc, final, layout);
-    stripPages(doc, final);
     final = sheets;
     setPageTree(doc, final);
     doc.catalog.delete(N("Outlines")); // its destinations pointed at the pages that were just re-laid
   }
 
   // Base pages that were deleted, left out of an extract/split, or replaced must not ship.
-  const kept = new Set(final.map((p) => p.ref.tag));
-  stripPages(doc, own.filter((p) => !kept.has(p.ref.tag)));
+  stripPages(doc, final);
 
   if (opts.sanitize) sanitize(doc);
   for (const a of work.attachments) await doc.attach(a.bytes, a.name, { creationDate: new Date(), modificationDate: new Date() });
