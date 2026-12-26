@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -344,6 +344,7 @@ fn replace(target: &Path, temp: &Path, backup: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::io::Read;
+    use std::path::PathBuf;
     use std::cell::{Cell, RefCell};
 
     /// A folder with an "old" document in it, removed at the end even when the test fails.
@@ -422,13 +423,15 @@ mod tests {
         }
     }
 
+    type Swap = fn(&Path, &Path, &Path);
+
     /// Fails where a test says so, and notes the steps.
     struct Faulty {
         /// The writes that stop halfway, counted from 1.
         writes: &'static [usize],
         sync: bool,
         /// What a failed swap leaves behind, and its Windows error.
-        swap: Option<(fn(&Path, &Path, &Path), i32)>,
+        swap: Option<(Swap, i32)>,
         /// The names that nothing can be renamed to.
         locked: fn(&Path) -> bool,
         free: Option<u64>,
