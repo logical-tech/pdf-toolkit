@@ -1,8 +1,8 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { t } from "@/lib/i18n";
-import { exists, readFile, writeFile } from "@tauri-apps/plugin-fs";
+import { exists, readFile } from "@tauri-apps/plugin-fs";
 
 // `path` is only known in the desktop app; files from the browser or a drop have none.
 export type OpenedFile = { name: string; bytes: Uint8Array; path?: string };
@@ -38,7 +38,11 @@ export async function savePdfAs(defaultName: string, bytes: Uint8Array): Promise
   return { path: "", name: defaultName };
 }
 
-export const overwritePdf = (path: string, bytes: Uint8Array) => writeFile(path, bytes);
+// A signed envelope or an e-invoice opens as a PDF of its content: "Salva" must never write that PDF over the original.
+export const overwritablePath = (file: OpenedFile) => (/\.(p7m|xml)$/i.test(file.name) ? undefined : file.path);
+
+// The backend replaces a file in one step, so a save cut short leaves the old one whole.
+export const writeFile = (path: string, bytes: Uint8Array) => invoke<void>("save_file", bytes, { headers: { path: encodeURIComponent(path) } });
 
 // Several outputs (split, page images) go into one folder the user picks.
 export async function saveFiles(files: OutFile[]): Promise<boolean> {

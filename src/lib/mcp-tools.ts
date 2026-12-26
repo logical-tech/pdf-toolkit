@@ -2,14 +2,12 @@
 // Coordinates are PDF points from the top-left of the page as displayed (rotation applied, crop ignored), pages are 1-based.
 // Every change goes through the app's history, one undo step per tool call.
 import type { PDFPageProxy } from "pdfjs-dist";
-import { getDocument } from "pdfjs-dist";
 import {
-  NO_STAMPS,
   NOTE_SIZE,
   RECT_STYLES,
-  expandStamps,
   pageProxy,
   viewportOf,
+  withPages,
   type Field,
   type FieldValue,
   type Item,
@@ -20,6 +18,7 @@ import {
   type Work,
 } from "@/lib/document";
 import { t } from "@/lib/i18n";
+import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, pageToPng, stampDataUrl } from "@/lib/tools";
 
 export type ToolResult = { content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[]; isError?: boolean; structuredContent?: unknown };
@@ -166,7 +165,7 @@ export function buildTools(ctx: McpContext): Tool[] {
       run: async (a) => {
         need();
         const ref = refAt(a.page);
-        const pdf = await getDocument({ data: await ctx.build([ref]) }).promise;
+        const pdf = await readPdf(await ctx.build([ref]));
         try {
           const png = await pageToPng(await pdf.getPage(1), Number(a.scale ?? 1));
           return { content: [{ type: "image", data: pngBase64(png), mimeType: "image/png" }] };
@@ -309,7 +308,7 @@ export function buildTools(ctx: McpContext): Tool[] {
         const ids = new Set(targets.map((r) => r.id));
         if (a.action === "rotate") {
           const deg = Number(a.degrees ?? 90);
-          ctx.update((w) => ({ ...w, pages: w.pages.map((p) => (ids.has(p.id) ? { ...p, rotation: (((p.rotation + deg) % 360) + 360) % 360 } : p)) }), g);
+          ctx.update((w) => withPages(w, d.sources, w.pages.map((p) => (ids.has(p.id) ? { ...p, rotation: (((p.rotation + deg) % 360) + 360) % 360 } : p))), g);
         } else if (a.action === "delete") {
           if (ids.size >= pages.length) return fail("Non posso eliminare tutte le pagine.");
           ctx.update((w) => ({ ...w, pages: w.pages.filter((p) => !ids.has(p.id)), items: w.items.filter((i) => !ids.has(i.page)) }), g);
@@ -322,7 +321,6 @@ export function buildTools(ctx: McpContext): Tool[] {
             return { ...w, pages: [...rest.slice(0, to - 1), ...w.pages.filter((p) => ids.has(p.id)), ...rest.slice(to - 1)] };
           }, g);
         }
-        void d;
         const total = pages.length + (a.action === "delete" ? -targets.length : a.action === "duplicate" ? targets.length : 0);
         return text(`Fatto: ${a.action} su ${targets.length} pagine. Ora il documento ha ${total} pagine.`);
       },
@@ -396,9 +394,8 @@ export async function runTool(tools: Tool[], name: string, args: Record<string, 
   try {
     return await tool.run(args ?? {});
   } catch (e) {
-    return fail(e instanceof ToolError ? e.message : `Errore: ${(e as Error).message}`);
+    return fail(e instanceof ToolError ? e.message : `Errore: ${(e as Error).message ?? e}`);
   }
 }
 
 export const toolDefs = (tools: Tool[]): ToolDef[] => tools.map(({ run: _run, ...def }) => def);
-export { NO_STAMPS, expandStamps };

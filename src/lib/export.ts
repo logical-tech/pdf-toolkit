@@ -21,7 +21,7 @@ import {
   rgb,
   type PDFFont,
 } from "@cantoo/pdf-lib";
-import { getDocument, type PDFPageProxy } from "pdfjs-dist";
+import type { PDFPageProxy } from "pdfjs-dist";
 import {
   LINE_HEIGHT,
   NOTE_SIZE,
@@ -39,6 +39,7 @@ import {
   type Source,
   type Work,
 } from "@/lib/document";
+import { readPdf } from "@/lib/pdfjs";
 import { compressJpegs, pageToPng } from "@/lib/tools";
 
 const N = PDFName.of;
@@ -330,7 +331,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
 
   // A black box alone leaves the text underneath copyable: redacted pages are replaced by an image of themselves.
   if (hasRedactions) {
-    const snapshot = await getDocument({ data: await doc.save() }).promise;
+    const snapshot = await readPdf(await doc.save());
     for (const [i, ref] of pages.entries()) {
       if (!items.some((it) => it.page === ref.id && it.kind === "rect" && it.style === "redact")) continue;
       const p = await snapshot.getPage(i + 1);

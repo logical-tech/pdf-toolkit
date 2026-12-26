@@ -2,9 +2,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { getDocument } from "pdfjs-dist";
 import { requireGhostscript } from "@/lib/ghostscript";
 import type { OpenedFile } from "@/lib/io";
+import { readPdf } from "@/lib/pdfjs";
 import { pageToPng } from "@/lib/tools";
 
 const baseName = (path: string) => path.split(/[\\/]/).pop()!;
@@ -29,14 +29,14 @@ export const openExternal = (url: string) => (isTauri() ? openUrl(url) : Promise
 
 export const convertPdfa = async (bytes: Uint8Array) => {
   await requireGhostscript();
-  return new Uint8Array(await invoke<number[]>("convert_pdfa", { bytes: Array.from(bytes) }));
+  return new Uint8Array(await invoke<ArrayBuffer>("convert_pdfa", bytes));
 };
-export const compressWithGhostscript = async (bytes: Uint8Array, strong: boolean) => new Uint8Array(await invoke<number[]>("compress_pdf", { bytes: Array.from(bytes), strong }));
+export const compressWithGhostscript = async (bytes: Uint8Array, strong: boolean) => new Uint8Array(await invoke<ArrayBuffer>("compress_pdf", bytes, { headers: strong ? { strong: "1" } : {} }));
 
 // Prints a finished PDF: its pages are rendered into a sheet that is the only thing visible while printing.
 export async function printPdf(bytes: Uint8Array) {
   document.getElementById("print-sheet")?.remove();
-  const pdf = await getDocument({ data: bytes }).promise;
+  const pdf = await readPdf(bytes);
   const sheet = document.createElement("div");
   sheet.id = "print-sheet";
   for (let i = 1; i <= pdf.numPages; i++) {

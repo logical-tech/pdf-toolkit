@@ -37,8 +37,9 @@ export type Tool =
 type Props = {
   pageRef: PageRef;
   page: PDFPageProxy;
-  number: number;
   scale: number;
+  /** Far pages keep text, items and focus, and drop only the bitmap. */
+  drawn: boolean;
   items: Item[];
   stamps: TextItem[];
   fields: Field[];
@@ -61,7 +62,7 @@ type Props = {
 const SHAPE_SIZE: Record<Exclude<ShapeKind, "ink">, [number, number]> = { line: [120, 12], arrow: [120, 16], rect: [120, 80], ellipse: [120, 80] };
 
 export function PdfPage(props: Props) {
-  const { pageRef, page, number, scale, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
+  const { pageRef, page, scale, drawn, items, stamps, fields, values, tool, selectedId, editingId, query, activeMatch, nextFieldName, onSelect, onEdit, onAdd, onChange, onRemove, onField, onLink } = props;
   const vp = viewportOf(page, pageRef, scale);
   const crop = cropOf(pageRef);
   const selected = items.find((it) => it.id === selectedId);
@@ -90,6 +91,7 @@ export function PdfPage(props: Props) {
       const [w, h] = SHAPE_SIZE[tool.shape];
       onAdd({ ...base, kind: "shape", shape: tool.shape, x: x - w / 2, y: y - h / 2, w, h, color: "#c62828", width: 2 });
     } else if (tool.kind === "note") {
+      e.preventDefault(); // keep focus on the new comment
       onAdd({ ...base, kind: "note", x: x - NOTE_SIZE / 2, y: y - NOTE_SIZE / 2, text: "" });
     } else if (tool.kind === "field") {
       const [w, h] = tool.field === "checkbox" ? [14, 14] : [160, 22];
@@ -121,7 +123,7 @@ export function PdfPage(props: Props) {
   };
 
   return (
-    <div className="flex flex-col items-center gap-3" data-page-id={pageRef.id}>
+    <>
       {/* The crop is a window over the full page: everything inside keeps uncropped page coordinates. */}
       <div className="paper relative shrink-0 overflow-hidden" style={{ width: vp.width - (crop.left + crop.right) * scale, height: vp.height - (crop.top + crop.bottom) * scale }}>
         <div
@@ -131,7 +133,7 @@ export function PdfPage(props: Props) {
           onPointerDown={onPointerDown}
         >
           {/* Only the base PDF has live inputs; other pages keep their widgets drawn in the bitmap. */}
-          <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />
+          {drawn && <PageCanvas page={page} viewport={vp} forms={fields.length > 0} />}
           <PageText page={page} viewport={vp} selectable={tool.kind === "select"} query={query} active={activeMatch} />
           <PageLinks page={page} viewport={vp} active={tool.kind === "select"} onOpen={onLink} />
           {fields.map((f, i) => (
@@ -165,8 +167,7 @@ export function PdfPage(props: Props) {
           )}
         </div>
       </div>
-      <span className="text-xs text-muted-foreground tabular-nums">{number}</span>
-    </div>
+    </>
   );
 }
 
@@ -264,6 +265,9 @@ function Stepper({ label, value, min, max, step = 1, onChange }: { label: string
   );
 }
 
+// Unlike autoFocus, leaves the page where it is. Outside the component so that it runs once, when the comment is selected.
+const focusInPlace = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
+
 function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; scale: number; pageHeight: number; onChange: (p: Partial<Item>) => void; onRemove: () => void }) {
   const b = bounds(item);
   const tall = item.kind === "note" ? 120 : 44;
@@ -298,7 +302,7 @@ function ItemBar({ item, scale, pageHeight, onChange, onRemove }: { item: Item; 
         {item.kind === "note" && (
           <>
             <textarea
-              autoFocus
+              ref={focusInPlace}
               aria-label={t("Testo del commento")}
               placeholder={t("Scrivi un commento…")}
               value={item.text}
@@ -516,7 +520,8 @@ function OverlayItem({ item, scale, selected, editing, onSelect, onEdit, onChang
         onDoubleClick={() => onEdit(item.id)}
         onBlur={(e) => {
           const text = e.currentTarget.innerText.replace(/\n$/, "");
-          text.trim() ? onChange({ text }) : onRemove();
+          if (!text.trim()) onRemove();
+          else if (text !== item.text) onChange({ text });
           onEdit(null); // after the text lands, so the empty-box cleanup sees it
         }}
         onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}

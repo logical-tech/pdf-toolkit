@@ -16,6 +16,7 @@ export default {
   "{n} pagine aggiunte": "{n} pages ajoutées",
   "Documento senza titolo": "Document sans titre",
   "Operazione non riuscita: {error}": "Échec de l’opération : {error}",
+  "L'editor dei documenti non si è caricato. Chiudi PDF Toolkit e riaprilo.": "L’éditeur de documents ne s’est pas chargé. Fermez PDF Toolkit et rouvrez-le.",
   "PDF salvato": "PDF enregistré",
   "{name}-modificato.pdf": "{name}-modifié.pdf",
   "Salvataggio non riuscito: {error}": "Échec de l’enregistrement : {error}",

@@ -19,18 +19,10 @@ type Props = { page: PDFPageProxy; viewport: PageViewport; selectable: boolean; 
 // pdf.js text layer: invisible, selectable text over the canvas, plus search highlights.
 export function PageText({ page, viewport, selectable, query, active }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
   const [layer, setLayer] = useState<{ divs: HTMLElement[]; strs: string[] } | null>(null);
   const [marks, setMarks] = useState<{ x: number; y: number; w: number; h: number; active: boolean }[]>([]);
 
   useEffect(() => {
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { rootMargin: "800px" });
-    io.observe(ref.current!);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!visible) return;
     const container = ref.current!;
     container.replaceChildren();
     setLayer(null);
@@ -39,7 +31,7 @@ export function PageText({ page, viewport, selectable, query, active }: Props) {
       .then(() => setLayer({ divs: tl.textDivs, strs: tl.textContentItemsStr }))
       .catch(() => {});
     return () => tl.cancel();
-  }, [visible, page, viewport.scale, viewport.rotation]);
+  }, [page, viewport.scale, viewport.rotation]);
 
   useLayoutEffect(() => {
     if (!layer || !query) return setMarks([]);

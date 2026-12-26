@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GlobalWorkerOptions, PermissionFlag, getDocument } from "pdfjs-dist";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GlobalWorkerOptions, PermissionFlag } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -66,6 +66,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BarDivider, FloatBar, Segmented, ToolButton, ToolMenu } from "@/components/Chrome";
 import { EmptyState } from "@/components/EmptyState";
+import { NearPage } from "@/components/NearPage";
 import { PdfPage, type Tool } from "@/components/PdfPage";
 import { findInItems } from "@/components/PageText";
 import { PagesView, type CleanOptions } from "@/components/PagesView";
@@ -85,9 +86,9 @@ import {
   loadSource,
   pageProxy,
   readFields,
-  rotateItem,
   viewportOf,
   visibleSize,
+  withPages,
   type Bookmark,
   type ExportOptions,
   type Field,
@@ -97,37 +98,43 @@ import {
   type Source,
   type Work,
 } from "@/lib/document";
-import { exportPdf } from "@/lib/export";
 import { useHistory } from "@/lib/history";
-import { openPdf, overwritePdf, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
+import { openPdf, overwritablePath, pickFiles, savePdfAs, saveFiles, type OpenedFile } from "@/lib/io";
+import { readPdf } from "@/lib/pdfjs";
 import { blankPdf, type Compression, imageToPngDataUrl, imagesToPdf, markDataUrl, pageToPng, stampDataUrl } from "@/lib/tools";
 import { cleanBackground, estimateSkew, grayscale, rotateCanvas } from "@/lib/scan";
 import { ocrCanvas } from "@/lib/ocr";
-import { findRanges, type Pattern } from "@/lib/redact";
+import { type Pattern, redactionsFor } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
 import { GhostscriptDialog } from "@/components/GhostscriptDialog";
 import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
-import { clearRecent, compressWithGhostscript, convertPdfa, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
+import { clearRecent, compressWithGhostscript, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
 import { checkForUpdate, installUpdate } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
 import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
+import { build as buildPdf, buildAll, overwritePdf, type Protection } from "@/lib/save";
 import { cn } from "@/lib/utils";
 import { locale, t } from "@/lib/i18n";
-import { WriterView, type WriterHandle } from "@/writer/WriterView";
+import type { WriterHandle } from "@/writer/api";
 import { parse as parseLptk, saveLptk, saveLptkAs, type LptkFile } from "@/writer/file";
 import { CompanySettings } from "@/writer/company";
 import { writerTools } from "@/writer/mcp";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
+// The text editor loads when the first document opens.
+const loadWriter = () =>
+  import("@/writer/WriterView").catch(() => {
+    throw new Error(t("L'editor dei documenti non si è caricato. Chiudi PDF Toolkit e riaprilo."));
+  });
+const WriterView = lazy(async () => ({ default: (await loadWriter()).WriterView }));
+
 // `path` is the file "Salva" overwrites; documents built from drops, images or a .p7m have none until "Salva come".
 // Sources and the file's own outline never change after opening; everything editable lives in `Work`, with history.
 type Doc = { name: string; path?: string; sources: Source[]; fields: Field[]; outline: Bookmark[]; protection: Protection };
-// What "Salva" must reproduce when it rewrites `path`: the protection the file had, or the one "Salva come" gave it.
-type Protection = Pick<ExportOptions, "password" | "restrict" | "pdfa">;
 type View = "editor" | "pages";
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
@@ -179,6 +186,8 @@ export default function App() {
   const history = useHistory<Work>(EMPTY_WORK);
   const work = history.state;
   const setWork = history.set;
+  const workRef = useRef(work);
+  workRef.current = work;
   const [savedWork, setSavedWork] = useState<Work>(EMPTY_WORK);
   const [view, setView] = useState<View>("editor");
   const [options, setOptions] = useState<ExportOptions>(DEFAULT_OPTIONS);
@@ -220,8 +229,14 @@ export default function App() {
 
   const askPassword = (name: string) => new Promise<string | null>((resolve) => setPwRequest({ name, resolve }));
 
-  const confirmDiscard = async (unsaved = dirty) => {
-    if (!unsaved) return true;
+  // A text box keeps what is being typed until it loses the focus: take it in before saving, or asking about unsaved changes.
+  const commitTyping = async () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    await new Promise((r) => setTimeout(r)); // React has rendered it by then
+  };
+  const confirmDiscard = async (unsaved?: boolean) => {
+    await commitTyping();
+    if (!(unsaved ?? (!!doc && workRef.current !== savedWork))) return true;
     const message = t("Le modifiche non salvate andranno perse. Continuare?");
     return isTauri() ? ask(message, { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Continua"), cancelLabel: t("Annulla") }) : window.confirm(message);
   };
@@ -265,7 +280,7 @@ export default function App() {
     const [base] = srcs;
     const { info } = (await base.pdf.getMetadata().catch(() => ({ info: {} }))) as { info: Record<string, string> };
     const pages = srcs.flatMap(refsOf);
-    const path = file && !/\.(p7m|xml)$/i.test(file.name) ? file.path : undefined;
+    const path = file && overwritablePath(file);
     doc?.sources.forEach((s) => s.pdf.loadingTask.destroy());
     const perms = await base.pdf.getPermissions().catch(() => null);
     const restrict = perms ? { print: perms.has(PermissionFlag.PRINT), copy: perms.has(PermissionFlag.COPY), modify: perms.has(PermissionFlag.MODIFY_CONTENTS) } : null;
@@ -297,6 +312,7 @@ export default function App() {
 
   const openWriter = async (next: { file: LptkFile | null; path?: string; name: string; saved: LptkFile | null }) => {
     if (!(await confirmDiscard(writerDirty))) return false;
+    await loadWriter();
     setWriter(next);
     setMode("writer");
     if (next.path) setRecent(pushRecent(next.path));
@@ -331,7 +347,7 @@ export default function App() {
     setStampsOpen(false);
     if (writer) setMode("writer");
   };
-  const newDocument = () => openWriter({ file: null, name: t("Documento senza titolo"), saved: null });
+  const newDocument = () => openWriter({ file: null, name: t("Documento senza titolo"), saved: null }).catch((e) => toast.error((e as Error).message));
   const openFile = async (file: OpenedFile | null) => {
     if (file && /\.lptk$/i.test(file.name)) {
       const parsed = parseLptk(file.bytes);
@@ -362,16 +378,15 @@ export default function App() {
     doc ? appendSources(srcs) : openSources(srcs);
   };
 
-  // Every output goes through exportPdf so edits, stamps and options are applied the same way.
   const busyRef = useRef(false);
-  const run = async (label: string, job: (d: Doc) => Promise<boolean>) => {
+  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
     if (!doc || busyRef.current) return;
     busyRef.current = true;
-    (document.activeElement as HTMLElement | null)?.blur(); // commit any text being edited
     setBusy(true);
     try {
-      if (await job(doc)) toast.success(label);
+      await commitTyping();
+      if (await job(doc, workRef.current)) toast.success(label);
     } catch (e) {
       toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
     } finally {
@@ -379,39 +394,35 @@ export default function App() {
       setBusy(false);
     }
   };
-  const build = (d: Doc, pages: PageRef[], opts: Partial<ExportOptions> = options) =>
-    exportPdf(d.sources, { ...work, pages, bookmarks: work.bookmarks, items: [...work.items, ...expandStamps(work.stamps, pages, d.sources, d.name)] }, opts);
+  const build = (d: Doc, w: Work, pages: PageRef[], opts: Partial<ExportOptions> = options) => buildPdf(d, w, pages, opts);
   const refsById = (ids: string[]) => work.pages.filter((p) => ids.includes(p.id));
 
-  const flashSaved = () => {
+  const flashSaved = (w: Work) => {
     setSaved(true);
-    setSavedWork(work);
+    setSavedWork(w);
     setTimeout(() => setSaved(false), 2000);
   };
-  // "Salva" rewrites the open file as it is, keeping its open password; the export options belong to "Salva come".
+  const overwrite = async (path: string, d: Doc, w: Work) => {
+    await overwritePdf(path, d, w);
+    flashSaved(w);
+    return true;
+  };
   const save = () => {
-    if (!doc?.path) return setSaveOpen(true);
-    const path = doc.path;
-    run(t("PDF salvato"), async (d) => {
-      let bytes = await build(d, work.pages, d.protection);
-      if (d.protection.pdfa) bytes = await convertPdfa(bytes);
-      await overwritePdf(path, bytes);
-      flashSaved();
-      return true;
-    });
+    const path = doc?.path;
+    if (!path) return setSaveOpen(true);
+    run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
   };
   const saveAs = () =>
-    run(t("PDF salvato"), async (d) => {
-      let bytes = await build(d, work.pages, options.pdfa ? { ...options, password: "", restrict: null } : options);
-      if (options.pdfa) bytes = await convertPdfa(bytes);
-      const out = await savePdfAs(d.path ? d.name : t("{name}-modificato.pdf", { name: baseName }), bytes);
+    run(t("PDF salvato"), async (d, w) => {
+      // PDF/A allows no protection.
+      const opts = options.pdfa ? { ...options, password: "", restrict: null } : options;
+      const out = await savePdfAs(d.path ? d.name : t("{name}-modificato.pdf", { name: baseName }), await buildAll(d, w, opts));
       if (!out) return false;
       if (out.path) {
-        const protection = options.pdfa ? { password: "", restrict: null, pdfa: true } : { password: options.password, restrict: options.restrict, pdfa: false };
-        setDoc((cur) => cur && { ...cur, name: out.name, path: out.path, protection });
+        setDoc((cur) => cur && { ...cur, name: out.name, path: out.path, protection: { password: opts.password, restrict: opts.restrict, pdfa: opts.pdfa } });
         setRecent(pushRecent(out.path));
       }
-      flashSaved();
+      flashSaved(w);
       return true;
     });
   // The writer's file is saved as it is in state (kept current by onChange), so edits made during the write stay dirty.
@@ -436,18 +447,18 @@ export default function App() {
     const out = await savePdfAs(name, bytes).catch((e) => (toast.error(String(e)), null));
     if (out) toast.success(t("PDF esportato"), { action: { label: t("Apri per firmare"), onClick: () => void openPdfBytes(out.name, bytes, out.path || undefined) } });
   };
-  const print = () => run(t("Inviato alla stampa"), async (d) => (await printPdf(await build(d, work.pages, { ...options, password: "", restrict: null, pdfa: false })), true));
-  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, refsById(ids)))));
+  const print = () => run(t("Inviato alla stampa"), async (d, w) => (await printPdf(await build(d, w, w.pages, { ...options, password: "", restrict: null })), true));
+  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)))));
   const split = (groups: number[][]) =>
-    run(t("Creati {n} file", { n: groups.length }), async (d) => {
+    run(t("Creati {n} file", { n: groups.length }), async (d, w) => {
       const files = [];
-      for (const [i, g] of groups.entries()) files.push({ name: `${baseName}-${i + 1}.pdf`, bytes: await build(d, g.map((n) => work.pages[n - 1])) });
+      for (const [i, g] of groups.entries()) files.push({ name: `${baseName}-${i + 1}.pdf`, bytes: await build(d, w, g.map((n) => w.pages[n - 1])) });
       return saveFiles(files);
     });
   const exportImages = (ids: string[]) =>
-    run(t("Immagini salvate"), async (d) => {
+    run(t("Immagini salvate"), async (d, w) => {
       const refs = refsById(ids);
-      const pdf = await getDocument({ data: await build(d, refs, { ...options, password: "", restrict: null }) }).promise;
+      const pdf = await readPdf(await build(d, w, refs, { ...options, password: "", restrict: null }));
       const files = [];
       for (const [i, ref] of refs.entries()) files.push({ name: `${baseName}-p${work.pages.indexOf(ref) + 1}.png`, bytes: await pageToPng(await pdf.getPage(i + 1), 2) });
       await pdf.loadingTask.destroy();
@@ -464,7 +475,11 @@ export default function App() {
   );
   // Leaving edit mode drops a text box that was left empty, however the edit ended.
   const endEdit = (id: string | null) => {
-    if (id === null && editingId) setWork((w) => ({ ...w, items: w.items.filter((i) => !(i.id === editingId && i.kind === "text" && !i.text.trim())) }), null);
+    if (id === null && editingId)
+      setWork((w) => {
+        const items = w.items.filter((i) => !(i.id === editingId && i.kind === "text" && !i.text.trim()));
+        return items.length < w.items.length ? { ...w, items } : w;
+      }, null);
     setEditingId(id);
   };
   const add = (item: Item) => {
@@ -487,39 +502,9 @@ export default function App() {
     toast.success(t("Copiata su altre {n} pagine", { n: copies.length }));
   };
 
-  // Black boxes over every match of `query` and of the chosen patterns, in the text layer and in OCR words.
-  // shortcut: where a match starts inside a text run is measured with the run's CSS font family, not the embedded font; reviewed by eye.
   const redactMatches = async (query: string, patterns: Pattern[]) => {
     if (!doc) return { found: 0, pages: 0 };
-    const made: Item[] = [];
-    const ctx = document.createElement("canvas").getContext("2d")!;
-    const box = (page: string, x: number, y: number, w: number, h: number): Item => ({ id: crypto.randomUUID(), page, kind: "rect", style: "redact", x: x - 1, y: y - 1, w: w + 2, h: h + 2 });
-    for (const ref of work.pages) {
-      const page = pageProxy(doc.sources, ref);
-      const vp = viewportOf(page, ref, 1);
-      const content = await page.getTextContent();
-      for (const it of content.items) {
-        if (!("str" in it) || !it.str) continue;
-        ctx.font = `100px ${content.styles[it.fontName]?.fontFamily ?? "sans-serif"}`;
-        const full = ctx.measureText(it.str).width || 1;
-        const at = (n: number) => (it.width * ctx.measureText(it.str.slice(0, n)).width) / full;
-        const [a, b, c, d, e, f] = it.transform as number[];
-        const along = Math.hypot(a, b) || 1;
-        for (const [from, to] of findRanges(it.str, query, patterns)) {
-          const [w0, w1] = [at(from), at(to)];
-          // Corners in user space along the baseline, from a little below it to the top of the glyphs.
-          const corners = [w0, w1].flatMap((w) =>
-            [-0.25, 0.95].map((k) => vp.convertToViewportPoint(e + (a / along) * w + c * k, f + (b / along) * w + d * k)),
-          );
-          const xs = corners.map((p) => p[0]);
-          const ys = corners.map((p) => p[1]);
-          made.push(box(ref.id, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
-        }
-      }
-      for (const w of work.ocr[ref.id] ?? []) {
-        for (const [from, to] of findRanges(w.text, query, patterns)) made.push(box(ref.id, w.x + (w.w * from) / w.text.length, w.y, (w.w * (to - from)) / w.text.length, w.h));
-      }
-    }
+    const made = await redactionsFor(doc.sources, work, query, patterns);
     if (made.length) setWork((w) => ({ ...w, items: [...w.items, ...made] }), `redact:${made[0].id}`);
     return { found: made.length, pages: new Set(made.map((m) => m.page)).size };
   };
@@ -544,20 +529,8 @@ export default function App() {
 
   const setPages = (next: PageRef[]) => {
     if (!doc) return;
-    setWork((w) => {
-      const before = new Map(w.pages.map((p) => [p.id, p]));
-      const after = new Map(next.map((p) => [p.id, p]));
-      const items = w.items.map((it) => {
-        const [a, b] = [before.get(it.page), after.get(it.page)];
-        return a && b && a.rotation !== b.rotation ? rotateItem(it, pageProxy(doc.sources, a), a, b) : it;
-      });
-      // Recognised words were placed for the old orientation: drop them rather than ship misplaced text.
-      const ocr = { ...w.ocr };
-      let dropped = 0;
-      for (const id of Object.keys(ocr)) if (before.get(id)?.rotation !== after.get(id)?.rotation && after.has(id)) (delete ocr[id], dropped++);
-      if (dropped) setTimeout(() => toast(t("Pagina ruotata: riesegui l'OCR su quella pagina")));
-      return { ...w, pages: next, items, ocr };
-    }, "pages");
+    if (next.some((p) => work.ocr[p.id] && work.pages.find((q) => q.id === p.id)?.rotation !== p.rotation)) toast(t("Pagina ruotata: riesegui l'OCR su quella pagina"));
+    setWork((w) => withPages(w, doc.sources, next), "pages");
   };
 
   const insertBlank = async (afterId: string | null) => {
@@ -661,8 +634,8 @@ export default function App() {
   };
   const compressAndSave = async (level: Compression, full: boolean) => {
     let size: number | null = null;
-    await run(t("PDF compresso salvato"), async (d) => {
-      let bytes = await build(d, work.pages, { ...options, compress: level });
+    await run(t("PDF compresso salvato"), async (d, w) => {
+      let bytes = await build(d, w, w.pages, { ...options, compress: level });
       // Ghostscript also shrinks fonts and non-JPEG images; it cannot keep a password, so protected output skips it.
       if (full && !options.password && !options.restrict) {
         await requireGhostscript();
@@ -685,7 +658,7 @@ export default function App() {
     update: (f, group) => setWork(f, group),
     addSource: (s) => setDoc((d) => d && { ...d, sources: [...d.sources, s] }),
     loadBytes: async (name, bytes) => (await loadSource(name, bytes, async () => null))!,
-    build: (pages) => build(doc!, pages, { ...options, password: "", restrict: null, pdfa: false, layout: "original" }),
+    build: (pages) => build(doc!, work, pages, { ...options, password: "", restrict: null, layout: "original" }),
     open: async (path) => {
       try {
         return await openFile(await readPath(path));
@@ -699,10 +672,17 @@ export default function App() {
         setSaveOpen(true);
         return "Il documento non ha ancora un file: ho aperto la finestra Salva come, l'utente sceglie dove salvarlo.";
       }
-      let bytes = await build(doc, work.pages, doc.protection);
-      if (doc.protection.pdfa) bytes = await convertPdfa(bytes);
-      await overwritePdf(doc.path, bytes);
-      flashSaved();
+      // The user may be typing: their text goes into the file, and they keep the box they were in.
+      const [typing, focused] = [editingId, document.activeElement as HTMLElement | null];
+      if (typing && focused?.isContentEditable && !focused.innerText.trim()) {
+        // Leaving an empty box removes it, and the next keys would be shortcuts: empty the item instead.
+        if (workRef.current.items.some((i) => i.id === typing && i.kind === "text" && i.text)) update(typing, { text: "" });
+        await new Promise((r) => setTimeout(r));
+      } else {
+        await commitTyping();
+        typing ? setEditingId(typing) : focused?.focus({ preventScroll: true });
+      }
+      await overwrite(doc.path, doc, workRef.current);
       return `Salvato in ${doc.path}.`;
     },
     saveAs: async () => {
@@ -715,7 +695,12 @@ export default function App() {
     extraTools: () =>
       writerTools({
         handle: () => writerRef.current,
-        create: (file) => openWriter({ file, name: file.title, saved: null }),
+        create: async (file) => {
+          if (!(await openWriter({ file, name: file.title, saved: null }))) return false;
+          // The first document also mounts the editor: the assistant's next call needs it ready.
+          for (let i = 0; i < 100 && !writerRef.current?.getFile(); i++) await new Promise((r) => setTimeout(r, 20));
+          return true;
+        },
         save: async () => {
           const where = await saveWriter();
           return where ? `Salvato in ${where}.` : "Salvataggio annullato dall'utente.";
@@ -927,6 +912,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
+      await commitTyping();
       if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
       const closing = await stopInstallToClose((cancellable) => {
         const title = t("Installazione di Ghostscript");
@@ -1035,32 +1021,39 @@ export default function App() {
             />
           ) : (
             <div className="flex min-w-fit flex-col items-center gap-8 px-20 pt-20 pb-32" onPointerDown={(e) => e.target === e.currentTarget && setSelectedId(null)}>
-              {work.pages.map((ref, i) => (
-                <PdfPage
-                  key={ref.id}
-                  pageRef={ref}
-                  page={pageProxy(doc.sources, ref)}
-                  number={i + 1}
-                  scale={scale}
-                  items={work.items.filter((it) => it.page === ref.id)}
-                  stamps={stampItems.filter((s) => s.page === ref.id)}
-                  fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
-                  values={(f) => work.edits[f.name] ?? f.initial}
-                  tool={tool}
-                  selectedId={selectedId}
-                  editingId={editingId}
-                  query={search?.query ?? ""}
-                  activeMatch={hit?.page === ref.id ? hit.k : null}
-                  nextFieldName={nextFieldName}
-                  onSelect={setSelectedId}
-                  onEdit={endEdit}
-                  onAdd={add}
-                  onChange={update}
-                  onRemove={remove}
-                  onField={(name, v) => setWork((w) => ({ ...w, edits: { ...w.edits, [name]: v } }), `field:${name}`)}
-                  onLink={(l) => followLink(l, ref.id)}
-                />
-              ))}
+              {work.pages.map((ref, i) => {
+                const page = pageProxy(doc.sources, ref);
+                const { width, height } = visibleSize(page, ref);
+                return (
+                  <NearPage key={ref.id} id={ref.id} number={i + 1} width={width * scale} height={height * scale}>
+                    {(near) => (
+                      <PdfPage
+                        pageRef={ref}
+                        page={page}
+                        scale={scale}
+                        drawn={near}
+                        items={work.items.filter((it) => it.page === ref.id)}
+                        stamps={stampItems.filter((s) => s.page === ref.id)}
+                        fields={ref.source === doc.sources[0].id ? doc.fields.filter((f) => f.page === ref.index) : []}
+                        values={(f) => work.edits[f.name] ?? f.initial}
+                        tool={tool}
+                        selectedId={selectedId}
+                        editingId={editingId}
+                        query={search?.query ?? ""}
+                        activeMatch={hit?.page === ref.id ? hit.k : null}
+                        nextFieldName={nextFieldName}
+                        onSelect={setSelectedId}
+                        onEdit={endEdit}
+                        onAdd={add}
+                        onChange={update}
+                        onRemove={remove}
+                        onField={(name, v) => setWork((w) => ({ ...w, edits: { ...w.edits, [name]: v } }), `field:${name}`)}
+                        onLink={(l) => followLink(l, ref.id)}
+                      />
+                    )}
+                  </NearPage>
+                );
+              })}
             </div>
           )}
         </main>
@@ -1068,7 +1061,9 @@ export default function App() {
         {/* Kept mounted while the PDF is on screen, so switching back keeps the cursor and the undo history. */}
         {writer && (
           <div className={cn("absolute inset-0 bg-canvas", !inWriter && "hidden")}>
-            <WriterView ref={writerRef} file={writer.file} onChange={(file) => setWriter((w) => w && { ...w, file })} onExportPdf={exportWriterPdf} />
+            <Suspense>
+              <WriterView ref={writerRef} file={writer.file} onChange={(file) => setWriter((w) => w && { ...w, file })} onExportPdf={exportWriterPdf} />
+            </Suspense>
           </div>
         )}
 

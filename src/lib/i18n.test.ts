@@ -21,12 +21,26 @@ export function sourceKeys(): Set<string> {
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-test("every language translates every string, keeping its placeholders", () => {
+test("every language translates every string, keeping its placeholders", async () => {
   const keys = sourceKeys();
   assert.ok(keys.size > 100, `only ${keys.size} keys found`);
-  for (const [lang, dict] of Object.entries(DICTS)) {
+  for (const [lang, load] of Object.entries(DICTS)) {
+    const { default: dict } = await load();
     const missing = [...keys].filter((k) => !(k in dict));
     assert.deepEqual(missing, [], `${lang}: missing translations`);
     for (const k of keys) assert.deepEqual(placeholders(dict[k]), placeholders(k), `${lang}: placeholders differ for "${k}"`);
+  }
+});
+
+test("the chosen language is on screen once its dictionary has loaded", async () => {
+  const saved = globalThis.localStorage;
+  Object.assign(globalThis, { localStorage: { getItem: () => "de" } });
+  try {
+    const fresh = "./i18n.ts?de"; // the language is read once, when the module loads
+    const { loadLanguage, t } = (await import(fresh)) as typeof import("./i18n.ts");
+    await loadLanguage();
+    assert.equal(t("Operazione non riuscita: {error}", { error: "x" }), "Vorgang fehlgeschlagen: x");
+  } finally {
+    Object.assign(globalThis, { localStorage: saved });
   }
 });

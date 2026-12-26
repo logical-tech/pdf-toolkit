@@ -28,6 +28,8 @@ export function PageCanvas({ page, viewport, forms = false }: { page: PDFPagePro
     task.promise.catch(() => {}); // cancelled on re-render
     return () => task.cancel();
   }, [visible, page, viewport.width, viewport.height, viewport.rotation, forms]);
+  // The decoded images of a scan weigh more than the page itself.
+  useEffect(() => () => void page.cleanup(), [page]);
 
   return <canvas ref={ref} className="pointer-events-none absolute inset-0 size-full" />;
 }

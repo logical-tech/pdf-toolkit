@@ -22,6 +22,8 @@ I componenti principali. L'elenco completo, comprese le dipendenze indirette, co
 | Componente | Licenza |
 | --- | --- |
 | PDF.js (pdfjs-dist) | Apache-2.0 |
+| OpenJPEG, dentro PDF.js | BSD-2-Clause |
+| Decodificatore JBIG2 di PDFium, dentro PDF.js | BSD-3-Clause e Apache-2.0 |
 | @cantoo/pdf-lib | MIT |
 | pdfmake, pdfkit, fontkit | MIT |
 | Tiptap, ProseMirror | MIT |
@@ -29,11 +31,12 @@ I componenti principali. L'elenco completo, comprese le dipendenze indirette, co
 | cssparser, dtoa-short, option-ext, selectors (Rust, non modificati) | MPL-2.0 |
 | WebView2 Loader (solo Windows) | BSD-3-Clause, testo in `WebView2-loader.txt` |
 | React, React DOM | MIT |
-| Base UI, shadcn/ui | MIT |
+| Base UI | MIT |
+| shadcn/ui, componenti e stili copiati nel codice | MIT, testo in `shadcn-ui.txt` |
 | Tailwind CSS, tailwind-merge, tw-animate-css | MIT |
 | class-variance-authority | Apache-2.0 |
 | lucide-react | ISC |
-| signature_pad, sonner, torph, clsx, next-themes | MIT |
+| signature_pad, sonner, torph, clsx | MIT |
 
 ## Caratteri (OFL-1.1)
 

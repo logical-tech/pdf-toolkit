@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { extractP7m } from "./p7m.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "p7m-"));
+process.on("exit", () => rmSync(dir, { recursive: true })); // unlike after(), it also runs when the setup below fails
 const f = (name: string) => join(dir, name);
 const openssl = (...args: string[]) => {
-  const r = spawnSync("/usr/bin/openssl", args, { encoding: "utf8" });
+  const r = spawnSync("openssl", args, { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 };
 const sign = (input: string, output: string, ...opts: string[]) => {
@@ -45,6 +46,8 @@ test("PEM and bare base64", () => {
 test("double-wrapped p7m", () => {
   sign("doc.pdf", "inner.p7m", "-nodetach", "-outform", "DER");
   assert.deepEqual(extractP7m(sign("inner.p7m", "outer.p7m", "-nodetach", "-stream", "-outform", "DER")), pdf);
+  sign("doc.pdf", "inner.pem", "-nodetach", "-outform", "PEM");
+  assert.deepEqual(extractP7m(sign("inner.pem", "outer.p7m", "-nodetach", "-outform", "DER")), pdf);
 });
 
 test("errors", () => {

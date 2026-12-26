@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::FsExt;
 
 mod ghostscript;
 mod mcp;
+mod save;
 
 /// Paths opened via Finder / argv that the frontend has not drained yet.
 #[derive(Default)]
@@ -198,18 +200,50 @@ fn compress_args(strong: bool, input: &Path, output: &Path) -> Vec<String> {
     ]
 }
 
-#[tauri::command]
-async fn compress_pdf(bytes: Vec<u8>, strong: bool) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
-        .await
-        .map_err(|e| format!("Compressione interrotta: {e}"))?
+/// The PDF travels as the raw body of the call: written out as JSON numbers it would take almost four times the space.
+/// JSON is what arrives where the webview cannot send raw bytes.
+fn pdf_bytes(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        InvokeBody::Json(json) => serde_json::from_value(json.clone()).map_err(|e| format!("PDF non valido: {e}")),
+    }
 }
 
 #[tauri::command]
-async fn convert_pdfa(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+async fn compress_pdf(request: Request<'_>) -> Result<Response, String> {
+    let (bytes, strong) = (pdf_bytes(request.body())?, request.headers().contains_key("strong"));
+    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
+        .await
+        .map_err(|e| format!("Compressione interrotta: {e}"))?
+        .map(Response::new)
+}
+
+#[tauri::command]
+async fn convert_pdfa(request: Request<'_>) -> Result<Response, String> {
+    let bytes = pdf_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || run_pdfa(bytes))
         .await
         .map_err(|e| format!("Conversione PDF/A interrotta: {e}"))?
+        .map(Response::new)
+}
+
+/// The real path of a file the page may write. The scope knows that one, and does not follow a relative link itself.
+fn authorised(path: PathBuf, is_allowed: impl Fn(&Path) -> bool) -> Result<PathBuf, String> {
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    if is_allowed(&path) { Ok(path) } else { Err(format!("File non autorizzato: {}", path.display())) }
+}
+
+/// Writes a file the user opened or chose in a save dialog. The path is URI encoded because headers are ASCII.
+#[tauri::command]
+async fn save_file(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let header = request.headers().get("path").ok_or("Percorso mancante")?;
+    let path = PathBuf::from(&*percent_encoding::percent_decode(header.as_bytes()).decode_utf8().map_err(|e| e.to_string())?);
+    let path = authorised(path, |p| app.fs_scope().is_allowed(p))?;
+    let bytes = pdf_bytes(request.body())?;
+    tauri::async_runtime::spawn_blocking(move || save::save(&path, &bytes))
+        .await
+        .map_err(|e| format!("Salvataggio interrotto: {e}"))?
+        .map_err(|e| format!("Impossibile scrivere il file: {e}"))
 }
 
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
@@ -238,6 +272,7 @@ pub fn run() {
             convert_pdfa,
             compress_pdf,
             print_page,
+            save_file,
             mcp::mcp_set_tools,
             mcp::mcp_respond,
             mcp::mcp_status,
@@ -291,6 +326,13 @@ mod tests {
         std::fs::write(&pdf, b"x").unwrap();
         assert_eq!(check_allowed(&pdf), Ok(()));
         let _ = (std::fs::remove_file(txt), std::fs::remove_file(pdf));
+    }
+
+    #[test]
+    fn writes_only_where_the_user_allowed() {
+        let path = std::env::temp_dir().join(format!("pdf-toolkit-{}.pdf", uuid::Uuid::new_v4()));
+        assert_eq!(authorised(path.clone(), |p| p == path), Ok(path.clone()));
+        assert!(authorised(path.with_extension("txt"), |p| p == path).unwrap_err().starts_with("File non autorizzato"));
     }
 
     #[test]

@@ -1,5 +1,8 @@
-import { PDFArray, PDFDocument, PDFName, PDFNumber, PDFRawStream } from "@cantoo/pdf-lib";
+import type { PDFDocument } from "@cantoo/pdf-lib";
 import type { PDFPageProxy } from "pdfjs-dist";
+
+// Loaded with the first PDF to write: the window opens without waiting for it.
+const pdfLib = () => import("@cantoo/pdf-lib");
 
 export type Compression = "medium" | "strong";
 const COMPRESSION: Record<Compression, { maxDim: number; quality: number }> = {
@@ -49,6 +52,7 @@ export async function imageToPngDataUrl(file: Blob): Promise<string> {
 
 // One page per image, A4 width, page height following the image's aspect ratio.
 export async function imagesToPdf(files: File[]): Promise<Uint8Array> {
+  const { PDFDocument } = await pdfLib();
   const doc = await PDFDocument.create();
   for (const f of files) {
     const c = await drawImage(f, 2400);
@@ -62,6 +66,7 @@ export async function imagesToPdf(files: File[]): Promise<Uint8Array> {
 
 // shortcut: only re-encodes JPEG (DCTDecode) images in RGB/gray/ICC colour spaces; Flate, JBIG2 and CMYK images are left alone.
 export async function compressJpegs(doc: PDFDocument, level: Compression) {
+  const { PDFArray, PDFName, PDFNumber, PDFRawStream } = await pdfLib();
   const { maxDim, quality } = COMPRESSION[level];
   const N = PDFName.of;
   for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
@@ -156,6 +161,7 @@ export function stampDataUrl(text: string, color: string): { src: string; ratio:
 
 // A one-page blank PDF of the given size, for "insert blank page".
 export async function blankPdf(width: number, height: number): Promise<Uint8Array> {
+  const { PDFDocument } = await pdfLib();
   const doc = await PDFDocument.create();
   doc.addPage([width, height]);
   return doc.save();
