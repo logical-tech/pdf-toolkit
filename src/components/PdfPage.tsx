@@ -381,6 +381,7 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
   const style = { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...(preview && { background: "white", clipPath: `inset(${1.5 * scale}px)` }) };
   const cls = "absolute z-[2] rounded-[2px] text-black bg-ink/8 hover:bg-ink/14 focus:bg-ink/6 outline-none focus:ring-2 ring-ink/60 transition-[background-color] duration-150 disabled:bg-transparent";
   const fontSize = Math.min(style.height * 0.7, 12 * scale);
+  const listSize = Math.min(fontSize, (style.height / Math.max(1, f.options.length)) * 0.75);
   // pdf.js already paints read-only text fields from their appearance: an overlay is needed only for a value an assistant wrote.
   if (f.type === "text" && f.readOnly && value === f.initial) return null;
 
@@ -396,13 +397,23 @@ function FieldInput({ field: f, value, vp, scale, onChange, preview }: { preview
         onChange={(e) => onChange(f.type === "checkbox" ? e.target.checked : f.exportValue)}
       />
     );
+  // Native menus and lists do not shrink with the page: a thumbnail shows their text.
+  if (f.type === "choice" && preview) {
+    const chosen = [value].flat().map(String);
+    const label = f.options.find((o) => o.value === chosen[0])?.label ?? chosen[0];
+    return (
+      <div className={cn(cls, "overflow-hidden px-0.5")} style={{ ...style, fontSize: f.multiSelect ? listSize : fontSize, lineHeight: f.multiSelect ? 1.3 : `${style.height}px` }}>
+        {f.multiSelect ? f.options.map((o) => <div key={o.value} className={chosen.includes(o.value) ? "bg-ink/25" : undefined}>{o.label}</div>) : label}
+      </div>
+    );
+  }
   if (f.type === "choice" && f.multiSelect)
     return (
       <select
         multiple
         disabled={f.readOnly}
         className={cn(cls, "overflow-y-auto leading-tight")}
-        style={{ ...style, fontSize: Math.min(fontSize, (style.height / Math.max(1, f.options.length)) * 0.75) }}
+        style={{ ...style, fontSize: listSize }}
         value={[value].flat().map(String)}
         onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
       >
