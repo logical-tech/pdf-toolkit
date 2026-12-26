@@ -252,3 +252,52 @@ test("bookmarks of removed pages go, their children stay, and blacked out pages 
   assert.deepEqual(await outline(await exportPdf([src], work(all, { items, bookmarks: list("SEGRETO-bookmark") }))), ["TENUTO1-bookmark>1", "Pagina 2>2"]);
   assert.deepEqual(await outline(await exportPdf([src], work(all, { items, bookmarks: list("Scritto da me") }))), ["TENUTO1-bookmark>1", "Scritto da me>2"]);
 });
+
+test("a comment or stamp under a black box does not come out on top of it", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno")(doc);
+    const page = doc.getPages()[0];
+    const look = data(doc, "1 0 0 rg 0 0 200 20 re f", { Type: "XObject", Subtype: "Form", BBox: [0, 0, 200, 20] });
+    for (const [i, Subtype] of ["FreeText", "Stamp"].entries()) page.node.addAnnot(add(doc, { Type: "Annot", Subtype, F: 4, Rect: [60, 700 - i * 100, 260, 720 - i * 100], AP: { N: look } }));
+  });
+  for (const rotation of [0, 90, 180, 270]) for (const crop of [undefined, { top: 30, right: 20, bottom: 10, left: 40 }]) {
+    const [page] = refs(src).map((p) => ({ ...p, rotation, crop }));
+    const vp = src.pages[0].getViewport({ scale: 1, rotation });
+    const [ax, ay] = vp.convertToViewportPoint(55, 695) as [number, number];
+    const [bx, by] = vp.convertToViewportPoint(265, 725) as [number, number];
+    const out = await exportPdf([src], work([page], { items: [redact(page.id, Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay))] }));
+    const pdf = await open(out);
+    const shown = await pdf.getPage(1);
+    const viewport = shown.getViewport({ scale: 1 });
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [viewport.width, viewport.height];
+    await shown.render({ canvas, viewport, intent: "print" }).promise;
+    const px = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    const count = (hit: (r: number, g: number) => boolean) => px.reduce((n, _, i) => n + (i % 4 === 0 && hit(px[i], px[i + 1]) ? 1 : 0), 0);
+    await pdf.loadingTask.destroy();
+    const name = `turned ${rotation}${crop ? ", cropped" : ""}`;
+    assert.ok(Math.abs(count((r, g) => r > 200 && g < 60) - 4000) < 300, `${name}: only the uncovered stamp shows`);
+    assert.ok(Math.abs(count((r) => r < 40) - 6300) < 400, `${name}: the box is black`);
+  }
+});
+
+test("what the user writes on top of a black box stays readable", async () => {
+  const src = await source("a", async (doc) => {
+    await texts("Uno")(doc);
+    doc.getPages()[0].node.addAnnot(add(doc, { Type: "Annot", Subtype: "Link", Rect: box }));
+  });
+  const [page] = refs(src);
+  const label: Item = { id: "t", page: page.id, kind: "text", x: 60, y: 50, text: "OMISSIS", size: 14, color: "#ffffff" };
+  const white = async (items: Item[]) => {
+    const pdf = await open(await exportPdf([src], work([page], { items })));
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [...A4];
+    const shown = await pdf.getPage(1);
+    await shown.render({ canvas, viewport: shown.getViewport({ scale: 1 }), intent: "print" }).promise;
+    const px = canvas.getContext("2d")!.getImageData(45, 50, 380, 15).data;
+    await pdf.loadingTask.destroy();
+    return px.reduce((n, v, i) => n + (i % 4 === 0 && v > 150 ? 1 : 0), 0);
+  };
+  assert.equal(await white([redact(page.id)]), 0);
+  assert.ok((await white([redact(page.id), label])) > 50);
+});

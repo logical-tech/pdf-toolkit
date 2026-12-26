@@ -576,10 +576,14 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   if (hasRedactions) {
     const snapshot = await getDocument({ data: await doc.save() }).promise;
     for (const [i, ref] of pages.entries()) {
-      if (!items.some((it) => it.page === ref.id && it.kind === "rect" && it.style === "redact")) continue;
+      const boxes = items.filter((it) => it.page === ref.id && it.kind === "rect" && it.style === "redact") as Extract<Item, { kind: "rect" }>[];
+      if (!boxes.length) continue;
+      const vp = viewportOf(placed.get(ref.id)!.proxy, ref, 1);
+      // Half a point wider than the box, so no comment shows through its blurred edge.
+      const corners = (b: (typeof boxes)[number]) => [[-0.5, -0.5], [b.w + 0.5, -0.5], [b.w + 0.5, b.h + 0.5], [-0.5, b.h + 0.5]].map(([x, y]) => vp.convertToPdfPoint(...rotatedPoint(b, x, y)) as [number, number]);
       const p = await snapshot.getPage(i + 1);
       const { width, height } = p.getViewport({ scale: 1 });
-      const img = await doc.embedPng(await pageToPng(p, 2));
+      const img = await doc.embedPng(await pageToPng(p, 2, boxes.map(corners)));
       blacked.set(final[i].ref.tag, i);
       final[i] = PDFPage.create(doc);
       final[i].setSize(width, height);
