@@ -933,6 +933,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
   if (opts.compress) await compressJpegs(doc, opts.compress);
   if (opts.title) doc.setTitle(opts.title);
   if (opts.author) doc.setAuthor(opts.author);
+  form.updateFieldAppearances(); // here and not in save(), or the looks it replaces would stay in the file
   await doc.flush();
   dropUnreachable(doc);
 
@@ -949,5 +950,5 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
         : undefined,
     });
   }
-  return doc.save();
+  return doc.save({ updateFieldAppearances: false });
 }
