@@ -3,7 +3,7 @@ name: Packages
 
 on:
   pull_request:
-    paths: ["src-tauri/**", "scripts/**", "licenses/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "pnpm-lock.yaml", ".github/workflows/**"]
+    paths: ["src/**", "public/**", "index.html", "tsconfig*.json", "vite.config.ts", "src-tauri/**", "scripts/**", "licenses/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "pnpm-lock.yaml", ".github/workflows/**"]
 
 permissions:
   contents: read
@@ -44,7 +44,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -56,10 +56,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -73,6 +73,8 @@ jobs:
           cache-on-failure: true
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+        if: matrix.platform == 'ubuntu-22.04'
       - name: Build the packages
         timeout-minutes: 25
         env:
@@ -147,7 +149,7 @@ jobs:
         timeout-minutes: 10
         run: ${{ matrix.platform == 'ubuntu-22.04' && 'sudo' || '' }} ./gs-test.exe --ignored --nocapture for_real
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.target }}
           retention-days: 3
