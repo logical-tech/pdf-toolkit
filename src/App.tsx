@@ -1097,7 +1097,7 @@ export default function App() {
         }}
       >
         {/* Panels stand beside the pages, not over them; in a small window the left one floats above. */}
-        <main ref={mainRef} className={cn("canvas-scroll absolute inset-0 overflow-auto", rightPanel && "right-[300px]", doc && panelOpen && "min-[1000px]:left-[300px]")}>
+        <main ref={mainRef} className={cn("canvas-scroll absolute inset-0 isolate overflow-auto", rightPanel && "right-[300px]", doc && panelOpen && "min-[1000px]:left-[300px]")}>
           {!doc ? (
             <EmptyState onOpen={open} recent={recent} onRecent={openPath} />
           ) : view === "pages" ? (

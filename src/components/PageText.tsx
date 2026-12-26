@@ -3,6 +3,7 @@ import { TextLayer, type PageViewport, type PDFPageProxy } from "pdfjs-dist";
 import { MessageSquareText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { OcrWords } from "@/lib/document";
+import { commentsOf, type Comment } from "@/lib/comments";
 import { joinWords } from "@/lib/redact";
 import { t } from "@/lib/i18n";
 
@@ -87,7 +88,6 @@ export function PageText({ page, viewport, words, selectable, query, active }: P
 
 type Rect = [number, number, number, number];
 type Link = { rect: Rect; url?: string; dest?: unknown };
-type Comment = { rect: Rect; text: string; drawn: boolean };
 
 function boxOf(viewport: PageViewport, rect: Rect) {
   const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1]);
@@ -114,7 +114,7 @@ function CommentMark({ comment, viewport }: { comment: Comment; viewport: PageVi
   return (
     <div ref={ref} className={cn("absolute", open ? "z-10" : "z-[1]")} style={box} onPointerDown={(e) => e.stopPropagation()}>
       <button
-        title={comment.text}
+        title={comment.text.length > 200 ? `${comment.text.slice(0, 200)}…` : comment.text}
         aria-label={t("Commento")}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -141,13 +141,7 @@ export function PageAnnotations({ page, viewport, active, onOpen }: { page: PDFP
     page.getAnnotations().then((anns: any[]) => {
       if (!alive) return;
       setLinks(anns.filter((a) => a.subtype === "Link" && (a.url || a.dest)).map((a) => ({ rect: a.rect, url: a.url, dest: a.dest })));
-      const said = (a: any) => [a.titleObj?.str, a.contentsObj?.str].filter(Boolean).join("\n");
-      const texts = anns.filter((a) => a.subtype === "Text" && a.contentsObj?.str);
-      setComments(
-        texts
-          .filter((a) => !a.inReplyTo)
-          .map((a) => ({ rect: a.rect, drawn: a.hasAppearance, text: [a, ...texts.filter((r) => r.inReplyTo === a.id)].map(said).join("\n\n") })),
-      );
+      setComments(commentsOf(anns));
     });
     return () => {
       alive = false;
