@@ -399,7 +399,8 @@ export default function App() {
   };
 
   const busyRef = useRef(false);
-  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean>) => {
+  // A job answers false when the user backed out, or a detail to show under `label`.
+  const run = async (label: string, job: (d: Doc, w: Work) => Promise<boolean | string>) => {
     // A ref, not state: two shortcuts in the same tick must not start two writes to the same file.
     if (!doc || busyRef.current) return false;
     busyRef.current = true;
@@ -407,8 +408,8 @@ export default function App() {
     try {
       await commitTyping();
       const done = await job(doc, workRef.current);
-      if (done) toast.success(label);
-      return done;
+      if (done) toast.success(label, { description: done === true ? undefined : done });
+      return !!done;
     } catch (e) {
       toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
       return false;
@@ -430,9 +431,18 @@ export default function App() {
     flashSaved(w);
     return true;
   };
+  const landed = (out: { path: string; name: string }) => {
+    const folder = out.path.split(/[\\/]/).at(-2);
+    return folder ? t("«{name}» nella cartella «{folder}»", { name: out.name, folder }) : out.name;
+  };
+  // Straight to the file chooser; the options come first only when they would change the file, or drop the protection it had.
+  const saveCopy = async () => {
+    const plain = !doc?.protection.password && !doc?.protection.restrict && JSON.stringify({ ...options, title: "", author: "" }) === JSON.stringify(DEFAULT_OPTIONS);
+    return plain ? saveAs() : (setSaveOpen(true), false);
+  };
   const save = async () => {
     const path = doc?.path;
-    if (!path) return setSaveOpen(true), false;
+    if (!path) return saveCopy();
     return run(t("PDF salvato"), (d, w) => overwrite(path, d, w));
   };
   const saveAs = () =>
@@ -446,7 +456,7 @@ export default function App() {
         setRecent(pushRecent(out.path));
       }
       flashSaved(w);
-      return true;
+      return landed(out);
     });
   // The writer's file is saved as it is in state (kept current by onChange), so edits made during the write stay dirty.
   const saveWriter = async (as = false) => {
@@ -475,7 +485,10 @@ export default function App() {
     if (out) toast.success(t("PDF esportato"), { action: { label: t("Apri per firmare"), onClick: () => void openPdfBytes(out.name, bytes, out.path || undefined) } });
   };
   const print = () => run(t("Inviato alla stampa"), async (d, w) => (await printPdf(await build(d, w, w.pages, { ...options, password: "", restrict: null })), true));
-  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => !!(await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)))));
+  const extract = (ids: string[]) => run(t("Pagine estratte"), async (d, w) => {
+      const out = await savePdfAs(t("{name}-estratto.pdf", { name: baseName }), await build(d, w, refsById(ids)));
+      return out ? landed(out) : false;
+    });
   const split = (groups: number[][]) =>
     run(t("Creati {n} file", { n: groups.length }), async (d, w) => {
       const files = [];
@@ -634,8 +647,7 @@ export default function App() {
   const recognise = (ids: string[]) =>
     run(t("Testo riconosciuto"), async () => {
       const words = await ocrPages(ids);
-      toast(t("{n} parole riconosciute: dopo il salvataggio il testo sarà ricercabile e copiabile", { n: words }));
-      return true;
+      return t("{n} parole riconosciute: dopo il salvataggio il testo sarà ricercabile e copiabile", { n: words });
     });
 
   // An action from the home or the menus: it works on the open PDF, or first asks for one (several, to merge).
@@ -670,9 +682,10 @@ export default function App() {
         if (!gs) toast.warning(t("Ghostscript non è riuscito a elaborare questo file: salvo la compressione senza."));
         if (gs && gs.length < bytes.length) bytes = gs;
       }
-      if (!(await savePdfAs(t("{name}-compresso.pdf", { name: baseName }), bytes))) return false;
+      const out = await savePdfAs(t("{name}-compresso.pdf", { name: baseName }), bytes);
+      if (!out) return false;
       size = bytes.length;
-      return true;
+      return landed(out);
     });
     return size;
   };
@@ -1482,7 +1495,7 @@ export default function App() {
             onAddPdf={addPdf}
             onOcr={() => recognise(work.pages.map((p) => p.id))}
             onCompress={compressAndSave}
-            onSave={() => setSaveOpen(true)}
+            onSave={() => void saveCopy()}
             onClose={() => setTask(null)}
           />
         )}

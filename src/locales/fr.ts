@@ -21,6 +21,7 @@ export default {
   "Operazione non riuscita: {error}": "Échec de l’opération : {error}",
   "L'editor dei documenti non si è caricato. Chiudi PDF Toolkit e riaprilo.": "L’éditeur de documents ne s’est pas chargé. Fermez PDF Toolkit et rouvrez-le.",
   "PDF salvato": "PDF enregistré",
+  "«{name}» nella cartella «{folder}»": "« {name} » dans le dossier « {folder} »",
   "{name}-modificato.pdf": "{name}-modifié.pdf",
   "Salvataggio non riuscito: {error}": "Échec de l’enregistrement : {error}",
   "PDF esportato": "PDF exporté",

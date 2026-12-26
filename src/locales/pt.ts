@@ -21,6 +21,7 @@ export default {
   "Operazione non riuscita: {error}": "Operação falhada: {error}",
   "L'editor dei documenti non si è caricato. Chiudi PDF Toolkit e riaprilo.": "O editor de documentos não foi carregado. Feche o PDF Toolkit e abra-o novamente.",
   "PDF salvato": "PDF guardado",
+  "«{name}» nella cartella «{folder}»": "«{name}» na pasta «{folder}»",
   "{name}-modificato.pdf": "{name}-modificado.pdf",
   "Salvataggio non riuscito: {error}": "Falha ao guardar: {error}",
   "PDF esportato": "PDF exportado",
