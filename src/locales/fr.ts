@@ -288,6 +288,7 @@ export default {
   "Questo PDF non ha file allegati.": "Ce PDF n’a aucune pièce jointe.",
   "Allega file…": "Joindre un fichier…",
   "Firma salvata": "Signature enregistrée",
+  "Firma qui con il mouse o il trackpad": "Signez ici avec la souris ou le trackpad",
   "Rimuovi firma salvata": "Supprimer la signature enregistrée",
   "Disegna": "Dessiner",
   "Carica immagine": "Importer une image",

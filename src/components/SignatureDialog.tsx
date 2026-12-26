@@ -50,6 +50,7 @@ function trimCanvas(canvas: HTMLCanvasElement): string | null {
 export function SignatureDialog({ open, onOpenChange, onPick, manage }: { open: boolean; onOpenChange: (o: boolean) => void; onPick?: (src: string) => void; manage?: boolean }) {
   const [saved, setSaved] = useState(loadSaved);
   const [ink, setInk] = useState(INKS[0]);
+  const [drawn, setDrawn] = useState(false);
   const padRef = useRef<SignaturePad | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -58,13 +59,17 @@ export function SignatureDialog({ open, onOpenChange, onPick, manage }: { open: 
     if (open) setSaved(loadSaved());
   }, [open]);
 
+  const clear = () => {
+    padRef.current?.clear();
+    setDrawn(false);
+  };
   const pick = (src: string, remember: boolean) => {
     if (remember && !saved.includes(src)) {
       const next = [src, ...saved].slice(0, 8);
       setSaved(next);
       storeSaved(next);
     }
-    if (manage) return void padRef.current?.clear();
+    if (manage) return clear();
     onPick?.(src);
     onOpenChange(false);
   };
@@ -108,7 +113,7 @@ export function SignatureDialog({ open, onOpenChange, onPick, manage }: { open: 
             <TabsTrigger value="upload">{t("Carica immagine")}</TabsTrigger>
           </TabsList>
           <TabsContent value="draw" className="space-y-3">
-            <DrawPad ink={ink} padRef={padRef} canvasRef={canvasRef} />
+            <DrawPad ink={ink} padRef={padRef} canvasRef={canvasRef} drawn={drawn} onDrawn={setDrawn} />
             <div className="flex items-center gap-2">
               {INKS.map((c) => (
                 <button
@@ -119,12 +124,13 @@ export function SignatureDialog({ open, onOpenChange, onPick, manage }: { open: 
                   onClick={() => setInk(c)}
                 />
               ))}
-              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => padRef.current?.clear()}>
+              <Button variant="ghost" size="sm" className="ml-auto" disabled={!drawn} onClick={clear}>
                 <Trash2 /> {t("Cancella")}
               </Button>
             </div>
             <DialogFooter>
               <Button
+                disabled={!drawn}
                 onClick={() => {
                   const canvas = canvasRef.current;
                   const src = canvas && trimCanvas(canvas);
@@ -153,7 +159,7 @@ export function SignatureDialog({ open, onOpenChange, onPick, manage }: { open: 
   );
 }
 
-function DrawPad({ ink, padRef, canvasRef }: { ink: string; padRef: React.RefObject<SignaturePad | null>; canvasRef: React.RefObject<HTMLCanvasElement | null> }) {
+function DrawPad({ ink, padRef, canvasRef, drawn, onDrawn }: { drawn: boolean; onDrawn: (drawn: boolean) => void; ink: string; padRef: React.RefObject<SignaturePad | null>; canvasRef: React.RefObject<HTMLCanvasElement | null> }) {
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -163,6 +169,8 @@ function DrawPad({ ink, padRef, canvasRef }: { ink: string; padRef: React.RefObj
     canvas.getContext("2d")!.scale(dpr, dpr);
     const pad = new SignaturePad(canvas, { minWidth: 0.8, maxWidth: 2.6 });
     padRef.current = pad;
+    onDrawn(false);
+    pad.addEventListener("beginStroke", () => onDrawn(true));
     return () => pad.off();
   }, []);
 
@@ -170,5 +178,10 @@ function DrawPad({ ink, padRef, canvasRef }: { ink: string; padRef: React.RefObj
     if (padRef.current) padRef.current.penColor = ink;
   }, [ink]);
 
-  return <canvas ref={canvasRef} className="h-48 w-full touch-none rounded-lg border bg-white" />;
+  return (
+    <div className="relative">
+      <canvas ref={canvasRef} className="h-48 w-full touch-none rounded-lg border bg-white" />
+      {!drawn && <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-neutral-500">{t("Firma qui con il mouse o il trackpad")}</p>}
+    </div>
+  );
 }

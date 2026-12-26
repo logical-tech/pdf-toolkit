@@ -576,8 +576,12 @@ export default function App() {
     img.src = src;
     await img.decode();
     setTool({ kind: "image", src, ratio: img.naturalHeight / img.naturalWidth, width });
-    toast(hint);
+    toast(hint, { id: "place", duration: Infinity });
   };
+  // The hint stays until the image is on the page, or another tool takes over.
+  useEffect(() => {
+    if (tool.kind !== "image") toast.dismiss("place");
+  }, [tool.kind]);
   const pickImage = async () => {
     const [file] = await pickFiles("image/*");
     if (file) placeImage(await imageToPngDataUrl(file), 200, t("Clicca sulla pagina dove vuoi l'immagine"));

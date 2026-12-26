@@ -288,6 +288,7 @@ export default {
   "Questo PDF non ha file allegati.": "Dieses PDF hat keine angehängten Dateien.",
   "Allega file…": "Datei anhängen…",
   "Firma salvata": "Signatur gesichert",
+  "Firma qui con il mouse o il trackpad": "Hier mit Maus oder Trackpad unterschreiben",
   "Rimuovi firma salvata": "Gesicherte Signatur entfernen",
   "Disegna": "Zeichnen",
   "Carica immagine": "Bild laden",

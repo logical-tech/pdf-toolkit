@@ -288,6 +288,7 @@ export default {
   "Questo PDF non ha file allegati.": "This PDF has no attached files.",
   "Allega file…": "Attach File…",
   "Firma salvata": "Signature saved",
+  "Firma qui con il mouse o il trackpad": "Sign here with the mouse or trackpad",
   "Rimuovi firma salvata": "Remove saved signature",
   "Disegna": "Draw",
   "Carica immagine": "Upload image",
