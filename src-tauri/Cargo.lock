@@ -2578,8 +2578,11 @@ dependencies = [
 name = "pdf-toolkit"
 version = "0.4.2"
 dependencies = [
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2589,6 +2592,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tiny_http",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
