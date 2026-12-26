@@ -129,7 +129,7 @@ export default {
   "Consenti di copiare il testo": "Allow copying text",
   "Consenti modifiche e commenti": "Allow editing and comments",
   "Rimuovi dati nascosti": "Remove hidden data",
-  "Metadati, script, allegati e info sull'autore": "Metadata, scripts, attachments and author info",
+  "Metadati, script, allegati, titolo e autore. Qui sotto puoi scriverne di nuovi": "Metadata, scripts, attachments, title and author. You can type new ones below",
   "PDF/A per l'archiviazione": "PDF/A for archiving",
   "Formato richiesto da PA e conservazione": "Format required by public administrations and records retention",
   "Titolo": "Title",

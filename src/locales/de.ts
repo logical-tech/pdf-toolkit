@@ -129,7 +129,7 @@ export default {
   "Consenti di copiare il testo": "Textkopie erlauben",
   "Consenti modifiche e commenti": "Änderungen und Kommentare erlauben",
   "Rimuovi dati nascosti": "Versteckte Daten entfernen",
-  "Metadati, script, allegati e info sull'autore": "Metadaten, Skripte, Anhänge und Autoreninfos",
+  "Metadati, script, allegati, titolo e autore. Qui sotto puoi scriverne di nuovi": "Metadaten, Skripte, Anhänge, Titel und Autor. Unten kannst du neue eingeben",
   "PDF/A per l'archiviazione": "PDF/A zur Archivierung",
   "Formato richiesto da PA e conservazione": "Von Behörden und für die Langzeitarchivierung verlangtes Format",
   "Titolo": "Titel",
