@@ -111,7 +111,7 @@ import { GhostscriptDialog } from "@/components/GhostscriptDialog";
 import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
 import { clearRecent, compressWithGhostscript, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
-import { checkForUpdate, installUpdate } from "@/lib/update";
+import { checkForUpdate, type Update } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
 import { serveMcp } from "@/lib/mcp";
 import { listen } from "@tauri-apps/api/event";
@@ -926,11 +926,16 @@ export default function App() {
   const undo = () => (editableFocused() ? document.execCommand("undo") : (setEditingId(null), history.undo()));
   const redo = () => (editableFocused() ? document.execCommand("redo") : (setEditingId(null), history.redo()));
 
-  // Quiet update check shortly after launch; the toast offers the install, Settings shows the details.
+  // Quiet update check shortly after launch; Settings shows what is new and installs it.
+  const [newVersion, setNewVersion] = useState<Update | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
       checkForUpdate()
-        .then((u) => u && toast(t("È disponibile la versione {version}", { version: u.version }), { duration: 10000, action: { label: t("Installa"), onClick: () => installUpdate(u, () => {}).catch((e) => toast.error(String(e))) } }))
+        .then((u) => {
+          if (!u) return;
+          setNewVersion(u);
+          toast(t("È disponibile la versione {version}", { version: u.version }), { duration: Infinity, cancel: { label: t("Più tardi"), onClick: () => {} }, action: { label: t("Vedi le novità"), onClick: () => setSettingsOpen(true) } });
+        })
         .catch(() => {});
     }, 4000);
     return () => clearTimeout(timer);
@@ -1569,7 +1574,7 @@ export default function App() {
         {tour && <Tour name={tour} onDone={() => setTour(null)} />}
         <SaveDialog open={saveOpen} onOpenChange={setSaveOpen} options={options} onOptions={setOptions} onSave={saveAs} ghostscript={ghostscript} />
         <GhostscriptDialog />
-        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} company={<CompanySettings />} />
+        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} update={newVersion} mayLeave={() => confirmDiscard("pdf", "writer")} company={<CompanySettings />} />
         <PasswordDialog
           request={pwRequest?.name ?? null}
           onAnswer={(p) => {

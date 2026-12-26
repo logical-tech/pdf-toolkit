@@ -10,7 +10,9 @@ export const appVersion = () => (isTauri() ? getVersion() : Promise.resolve("dev
 // Updates come from the latest GitHub release's latest.json (see tauri.conf.json); signed, so a tampered file is refused.
 export const checkForUpdate = (): Promise<Update | null> => (isTauri() ? check() : Promise.resolve(null));
 
-export async function installUpdate(update: Update, onProgress: (fraction: number | null) => void) {
+// `mayLeave` can ask about unsaved work: once before starting, because on Windows the installer closes the app itself, and
+// again before restarting. False when the user stays: the new version then opens at the next launch.
+export async function installUpdate(update: Update, onProgress: (fraction: number | null) => void, mayLeave: () => Promise<boolean>) {
   let total = 0;
   let done = 0;
   await update.downloadAndInstall((e) => {
@@ -20,5 +22,7 @@ export async function installUpdate(update: Update, onProgress: (fraction: numbe
       onProgress(total ? done / total : null);
     }
   });
+  if (!(await mayLeave())) return false;
   await relaunch();
+  return true;
 }

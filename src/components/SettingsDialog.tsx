@@ -19,9 +19,11 @@ type UpdateState =
   | { kind: "latest" }
   | { kind: "available"; update: Update }
   | { kind: "installing"; progress: number | null }
+  | { kind: "installed" }
   | { kind: "error"; message: string };
 
-export function SettingsDialog({ open, onOpenChange, company }: { open: boolean; onOpenChange: (o: boolean) => void; company?: ReactNode }) {
+// `update`: the one found at launch, shown right away.
+export function SettingsDialog({ open, onOpenChange, company, update, mayLeave }: { update: Update | null; mayLeave: () => Promise<boolean>; open: boolean; onOpenChange: (o: boolean) => void; company?: ReactNode }) {
   const [tab, setTab] = useState<"general" | "company" | "ai">("general");
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [version, setVersion] = useState("");
@@ -30,6 +32,10 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
   useEffect(() => {
     appVersion().then(setVersion);
   }, []);
+
+  useEffect(() => {
+    if (update) setState({ kind: "available", update });
+  }, [update]);
 
   const check = async () => {
     setState({ kind: "checking" });
@@ -42,9 +48,10 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
   };
 
   const install = async (update: Update) => {
+    if (!(await mayLeave())) return;
     setState({ kind: "installing", progress: null });
     try {
-      await installUpdate(update, (progress) => setState({ kind: "installing", progress }));
+      if (!(await installUpdate(update, (progress) => setState({ kind: "installing", progress }), mayLeave))) setState({ kind: "installed" });
     } catch (e) {
       setState({ kind: "error", message: String(e) });
     }
@@ -61,6 +68,8 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
             ? state.progress === null
               ? t("Download in corso…")
               : t("Download {n}%", { n: Math.round(state.progress * 100) })
+            : state.kind === "installed"
+              ? t("Installato: si apre al prossimo avvio")
             : state.kind === "error"
               ? t("Controllo non riuscito")
               : t("Controlla se c'è una versione nuova");
@@ -140,6 +149,12 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
               </Button>
             )}
           </div>
+          {state.kind === "available" && state.update.body && (
+            <div className="grid gap-1 px-3.5 py-2.5">
+              <span className="text-[13px] font-medium">{t("Novità della {version}", { version: state.update.version })}</span>
+              <p className="max-h-48 overflow-y-auto text-xs break-words whitespace-pre-wrap text-muted-foreground">{state.update.body.replace(/^#+ |[*`]/gm, "").trim()}</p>
+            </div>
+          )}
         </OptionGroup>
         </>
         )}
