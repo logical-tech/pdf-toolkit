@@ -3,7 +3,7 @@ import { GlobalWorkerOptions, PermissionFlag, getDocument } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { TextMorph } from "torph/react";
 import {
   ArrowRight,
@@ -106,7 +106,9 @@ import { ocrCanvas } from "@/lib/ocr";
 import { findRanges, type Pattern } from "@/lib/redact";
 import { extractP7m } from "@/lib/p7m";
 import { fatturaToPdf, isFattura } from "@/lib/fattura";
-import { clearRecent, compressWithGhostscript, convertPdfa, ghostscriptPath, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
+import { GhostscriptDialog } from "@/components/GhostscriptDialog";
+import { ghostscriptReady, requireGhostscript, stopInstallToClose } from "@/lib/ghostscript";
+import { clearRecent, compressWithGhostscript, convertPdfa, loadRecent, onOpenedFiles, openExternal, printPdf, pushRecent, readPath, type Recent } from "@/lib/desktop";
 import { editableFocused, installMenu, type MenuActions } from "@/lib/menu";
 import { checkForUpdate, installUpdate } from "@/lib/update";
 import { buildTools, runTool, type McpContext } from "@/lib/mcp-tools";
@@ -371,7 +373,7 @@ export default function App() {
     try {
       if (await job(doc)) toast.success(label);
     } catch (e) {
-      toast.error(t("Operazione non riuscita: {error}", { error: (e as Error).message }));
+      toast.error(t("Operazione non riuscita: {error}", { error: String((e as Error).message ?? e) }));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -657,13 +659,15 @@ export default function App() {
     setTask(next);
     if (next === "sign" && !loadSignatures().length) setSigOpen(true);
   };
-  const compressAndSave = async (level: Compression) => {
+  const compressAndSave = async (level: Compression, full: boolean) => {
     let size: number | null = null;
     await run(t("PDF compresso salvato"), async (d) => {
       let bytes = await build(d, work.pages, { ...options, compress: level });
       // Ghostscript also shrinks fonts and non-JPEG images; it cannot keep a password, so protected output skips it.
-      if (ghostscript && !options.password && !options.restrict) {
+      if (full && !options.password && !options.restrict) {
+        await requireGhostscript();
         const gs = await compressWithGhostscript(bytes, level === "strong").catch(() => null);
+        if (!gs) toast.warning(t("Ghostscript non è riuscito a elaborare questo file: salvo la compressione senza."));
         if (gs && gs.length < bytes.length) bytes = gs;
       }
       if (!(await savePdfAs(t("{name}-compresso.pdf", { name: baseName }), bytes))) return false;
@@ -864,7 +868,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (saveOpen || task === "compress") ghostscriptPath().then((p) => setGhostscript(!!p));
+    if (saveOpen || task === "compress") ghostscriptReady().then(setGhostscript);
   }, [saveOpen, task]);
 
   // First launch shows the home tour, the first opened PDF the editor one; each runs once.
@@ -923,7 +927,13 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
-      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) e.preventDefault();
+      if (dirtyRef.current && !(await ask(t("Ci sono modifiche non salvate. Chiudere comunque?"), { title: t("Modifiche non salvate"), kind: "warning", okLabel: t("Chiudi"), cancelLabel: t("Annulla") }))) return e.preventDefault();
+      const closing = await stopInstallToClose((cancellable) => {
+        const title = t("Installazione di Ghostscript");
+        if (cancellable) return ask(t("L'installazione è in corso. Se chiudi ora si interrompe."), { title, kind: "warning", okLabel: t("Interrompi e chiudi"), cancelLabel: t("Annulla") });
+        return message(t("Il sistema sta installando: aspetta che finisca, poi potrai chiudere."), { title }).then(() => false);
+      });
+      if (!closing) e.preventDefault();
     });
     return () => void off.then((f) => f());
   }, []);
@@ -1471,6 +1481,7 @@ export default function App() {
         <BatchDialog open={batchOpen} onOpenChange={setBatchOpen} />
         {tour && <Tour name={tour} onDone={() => setTour(null)} />}
         <SaveDialog open={saveOpen} onOpenChange={setSaveOpen} options={options} onOptions={setOptions} onSave={saveAs} ghostscript={ghostscript} />
+        <GhostscriptDialog />
         <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} company={<CompanySettings />} />
         <PasswordDialog
           request={pwRequest?.name ?? null}

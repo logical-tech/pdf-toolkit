@@ -6,12 +6,12 @@ import { ocrCanvas } from "@/lib/ocr";
 import type { Compression } from "@/lib/tools";
 import { t } from "@/lib/i18n";
 
-export type BatchOp = { kind: "compress"; level: Compression } | { kind: "ocr" } | { kind: "pdfa" };
+export type BatchOp = { kind: "compress"; level: Compression; full: boolean } | { kind: "ocr" } | { kind: "pdfa" };
 
 export const SUFFIX: Record<BatchOp["kind"], string> = { compress: t("compresso"), ocr: t("ricercabile"), pdfa: "pdfa" };
 
 // One file through one operation, with the same export path the editor uses; nothing is kept open afterwards.
-export async function runBatch(name: string, input: Uint8Array, op: BatchOp, ghostscript: boolean): Promise<Uint8Array> {
+export async function runBatch(name: string, input: Uint8Array, op: BatchOp): Promise<Uint8Array> {
   const bytes = /\.p7m$/i.test(name) ? extractP7m(input) : input;
   const src = await loadSource(name, bytes, async () => null);
   if (!src) throw new Error(t("Il file è protetto da password."));
@@ -30,7 +30,7 @@ export async function runBatch(name: string, input: Uint8Array, op: BatchOp, gho
       }
     }
     let out = await exportPdf([src], work, { ...DEFAULT_OPTIONS, compress: op.kind === "compress" ? op.level : null });
-    if (op.kind === "compress" && ghostscript) {
+    if (op.kind === "compress" && op.full) {
       const gs = await compressWithGhostscript(out, op.level === "strong").catch(() => null);
       if (gs && gs.length < out.length) out = gs;
     }

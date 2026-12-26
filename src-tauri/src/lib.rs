@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::FsExt;
 
+mod ghostscript;
 mod mcp;
 
 /// Paths opened via Finder / argv that the frontend has not drained yet.
@@ -60,43 +60,8 @@ fn allow_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("Impossibile autorizzare il file: {e}"))
 }
 
-fn ghostscript_candidates() -> Vec<PathBuf> {
-    let exe = if cfg!(windows) { "gswin64c.exe" } else { "gs" };
-    // The copy bundled with the app (Tauri sidecar, next to the executable) comes first.
-    let mut out: Vec<PathBuf> = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(if cfg!(windows) { "gs.exe" } else { "gs" })))
-        .into_iter()
-        .collect();
-    out.extend(std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|d| d.join(exe)).collect::<Vec<_>>())
-        .into_iter()
-        .flatten());
-    if cfg!(windows) {
-        let mut installs: Vec<PathBuf> = std::fs::read_dir(r"C:\Program Files\gs")
-            .map(|rd| rd.flatten().map(|e| e.path().join("bin").join(exe)).collect())
-            .unwrap_or_default();
-        installs.sort();
-        installs.reverse(); // newest version first
-        out.extend(installs);
-    } else {
-        // GUI apps on macOS do not inherit the shell PATH.
-        out.extend(["/opt/homebrew/bin/gs", "/usr/local/bin/gs", "/usr/bin/gs"].map(PathBuf::from));
-    }
-    out
-}
-
-fn find_ghostscript() -> Option<PathBuf> {
-    ghostscript_candidates().into_iter().find(|p| p.is_file())
-}
-
-#[tauri::command]
-fn ghostscript_path() -> Option<String> {
-    find_ghostscript().map(|p| p.to_string_lossy().into_owned())
-}
-
 /// sRGB profile shipped with Ghostscript: `<prefix>/iccprofiles` (Windows) or
-/// `<prefix>/share/ghostscript/<ver>/iccprofiles` (Unix, Homebrew via the Cellar symlink target).
+/// `<prefix>/share/ghostscript[/<ver>]/iccprofiles` (Unix, Homebrew via the Cellar symlink target).
 fn find_srgb_icc(gs: &Path) -> Option<PathBuf> {
     let real = std::fs::canonicalize(gs).unwrap_or_else(|_| gs.to_path_buf());
     let mut prefixes = vec![];
@@ -106,11 +71,11 @@ fn find_srgb_icc(gs: &Path) -> Option<PathBuf> {
         }
     }
     prefixes.into_iter().find_map(|prefix| {
-        let direct = prefix.join("iccprofiles").join("srgb.icc");
-        if direct.is_file() {
+        let share = prefix.join("share").join("ghostscript");
+        if let Some(direct) = [&prefix, &share].map(|d| d.join("iccprofiles").join("srgb.icc")).into_iter().find(|p| p.is_file()) {
             return Some(direct);
         }
-        let mut versions: Vec<PathBuf> = std::fs::read_dir(prefix.join("share").join("ghostscript"))
+        let mut versions: Vec<PathBuf> = std::fs::read_dir(share)
             .ok()?
             .flatten()
             .map(|e| e.path().join("iccprofiles").join("srgb.icc"))
@@ -175,9 +140,7 @@ fn pdfa_args(icc: &str, icc_is_file: bool, def_ps: &Path, input: &Path, output: 
 }
 
 /// Runs Ghostscript on `bytes` in a scratch folder; `args` gets the folder, the input and the output path.
-fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Result<Vec<String>, String>) -> Result<Vec<u8>, String> {
-    let gs = find_ghostscript().ok_or("Ghostscript non è installato.")?;
-
+fn run_gs(gs: &Path, bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Result<Vec<String>, String>) -> Result<Vec<u8>, String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "pdf-toolkit-gs-{}-{}",
@@ -189,7 +152,7 @@ fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Re
     let result = (|| {
         let (input, output) = (dir.join("input.pdf"), dir.join("output.pdf"));
         std::fs::write(&input, bytes).map_err(|e| format!("Impossibile scrivere il file temporaneo: {e}"))?;
-        let out = Command::new(&gs)
+        let out = ghostscript::command(gs)
             .args(args(&dir, &input, &output)?)
             .output()
             .map_err(|e| format!("Impossibile avviare Ghostscript: {e}"))?;
@@ -204,10 +167,14 @@ fn run_gs(bytes: &[u8], what: &str, args: impl FnOnce(&Path, &Path, &Path) -> Re
     result
 }
 
+fn ghostscript() -> Result<PathBuf, String> {
+    ghostscript::find().ok_or_else(|| "Ghostscript non è installato.".into())
+}
+
 fn run_pdfa(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let gs = find_ghostscript().ok_or("Ghostscript non è installato.")?;
+    let gs = ghostscript()?;
     let (icc, icc_is_file) = icc_location(&gs);
-    run_gs(&bytes, "Conversione PDF/A", |dir, input, output| {
+    run_gs(&gs, &bytes, "Conversione PDF/A", |dir, input, output| {
         let def_ps = dir.join("PDFA_def.ps");
         std::fs::write(&def_ps, pdfa_def_ps(&icc)).map_err(|e| format!("Impossibile scrivere il file temporaneo: {e}"))?;
         Ok(pdfa_args(&icc, icc_is_file, &def_ps, input, output))
@@ -233,7 +200,7 @@ fn compress_args(strong: bool, input: &Path, output: &Path) -> Vec<String> {
 
 #[tauri::command]
 async fn compress_pdf(bytes: Vec<u8>, strong: bool) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_gs(&bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
+    tauri::async_runtime::spawn_blocking(move || run_gs(&ghostscript()?, &bytes, "Compressione", |_, input, output| Ok(compress_args(strong, input, output))))
         .await
         .map_err(|e| format!("Compressione interrotta: {e}"))?
 }
@@ -263,7 +230,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             take_opened_files,
             allow_file,
-            ghostscript_path,
+            ghostscript::ghostscript_ready,
+            ghostscript::ghostscript_status,
+            ghostscript::ghostscript_install,
+            ghostscript::ghostscript_cancel,
+            ghostscript::ghostscript_remove,
             convert_pdfa,
             compress_pdf,
             print_page,
@@ -273,6 +244,7 @@ pub fn run() {
             mcp::mcp_configure
         ])
         .setup(|app| {
+            ghostscript::init(app.path().app_local_data_dir()?);
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             // macOS delivers files through RunEvent::Opened instead of argv.
@@ -324,12 +296,13 @@ mod tests {
     #[test]
     fn builds_ghostscript_command_line() {
         let dir = Path::new("/tmp/job");
+        let [def, input, output] = ["PDFA_def.ps", "input.pdf", "output.pdf"].map(|f| dir.join(f));
         let args = pdfa_args(
             "/opt/homebrew/share/ghostscript/10.04.0/iccprofiles/srgb.icc",
             true,
-            &dir.join("PDFA_def.ps"),
-            &dir.join("input.pdf"),
-            &dir.join("output.pdf"),
+            &def,
+            &input,
+            &output,
         );
         assert_eq!(
             args,
@@ -342,9 +315,9 @@ mod tests {
                 "-dPDFACompatibilityPolicy=1",
                 "-sColorConversionStrategy=RGB",
                 "--permit-file-read=/opt/homebrew/share/ghostscript/10.04.0/iccprofiles/srgb.icc",
-                "-sOutputFile=/tmp/job/output.pdf",
-                "/tmp/job/PDFA_def.ps",
-                "/tmp/job/input.pdf",
+                &format!("-sOutputFile={}", output.display()),
+                &def.display().to_string(),
+                &input.display().to_string(),
             ]
         );
     }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { McpSettings } from "@/components/McpSettings";
+import { GhostscriptRow } from "@/components/GhostscriptDialog";
 import { LogicalMark } from "@/components/LogicalMark";
 import { TextMorph } from "torph/react";
 import { Loader2 } from "lucide-react";
@@ -115,11 +116,12 @@ export function SettingsDialog({ open, onOpenChange, company }: { open: boolean;
               <LogicalMark className="size-5 text-foreground" />
             </span>
           </OptionRow>
-          <OptionRow label={t("Licenze")} hint={t("PolyForm Shield 1.0.0 (source-available); Ghostscript è AGPL-3.0")}>
+          <OptionRow label={t("Licenze")} hint={"PolyForm Shield 1.0.0 (source-available)"}>
             <Button variant="secondary" className="h-8 rounded-full px-3" onClick={() => openExternal("https://github.com/logical-tech/pdf-toolkit/blob/main/THIRD_PARTY_NOTICES.md")}>
               {t("Mostra")}
             </Button>
           </OptionRow>
+          <GhostscriptRow />
           <div className="flex min-h-12 items-center justify-between gap-4 px-3.5 py-2.5">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-[13px] font-medium">{t("Aggiornamenti")}</span>

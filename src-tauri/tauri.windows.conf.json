@@ -1,10 +1,9 @@
 {
   "bundle": {
-    "resources": {
-      "binaries/gsdll64.dll": "gsdll64.dll",
-      "binaries/msvcp140.dll": "msvcp140.dll",
-      "binaries/vcruntime140.dll": "vcruntime140.dll",
-      "binaries/vcruntime140_1.dll": "vcruntime140_1.dll"
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows-hooks.nsh"
+      }
     }
   }
 }

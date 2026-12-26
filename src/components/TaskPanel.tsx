@@ -44,7 +44,7 @@ type Props = {
   onText: () => void;
   onAddPdf: () => void;
   onOcr: () => void;
-  onCompress: (level: Compression) => Promise<number | null>;
+  onCompress: (level: Compression, full: boolean) => Promise<number | null>;
   onSave: () => void;
   onClose: () => void;
 };
@@ -52,6 +52,7 @@ type Props = {
 // Floating right panel that walks through one action on the open document; closing it leaves the full editor.
 export function TaskPanel(p: Props) {
   const [level, setLevel] = useState<Compression>("medium");
+  const [full, setFull] = useState<boolean | null>(null);
   const [compressed, setCompressed] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [patterns, setPatterns] = useState<Pattern[]>([]);
@@ -122,7 +123,10 @@ export function TaskPanel(p: Props) {
               ]}
             />
             <p className="text-muted-foreground">{level === "medium" ? t("Buona qualità, adatta alla stampa.") : t("File più leggero, immagini meno nitide.")}</p>
-            {!p.ghostscript && <p className="text-xs text-muted-foreground">{t("Installa Ghostscript per comprimere anche caratteri e immagini non JPEG.")}</p>}
+            <Label className="leading-snug">
+              <Checkbox checked={full ?? p.ghostscript} onCheckedChange={(on) => (setFull(on), setCompressed(null))} />
+              {t("Anche caratteri e immagini non JPEG, con Ghostscript")}
+            </Label>
             <dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums">
               <dt className="text-muted-foreground">{t("Dimensione attuale")}</dt>
               <dd>{mb(p.size)}</dd>
@@ -136,7 +140,7 @@ export function TaskPanel(p: Props) {
               )}
             </dl>
           </section>
-          <Button className="h-9 w-full rounded-full" disabled={p.busy} onClick={async () => setCompressed(await p.onCompress(level))}>
+          <Button className="h-9 w-full rounded-full" disabled={p.busy} onClick={async () => setCompressed(await p.onCompress(level, full ?? p.ghostscript))}>
             {p.busy ? <Loader2 className="animate-spin" /> : <FileDown />} {t("Comprimi e salva…")}
           </Button>
         </>

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getDocument } from "pdfjs-dist";
+import { requireGhostscript } from "@/lib/ghostscript";
 import type { OpenedFile } from "@/lib/io";
 import { pageToPng } from "@/lib/tools";
 
@@ -26,8 +27,10 @@ export function onOpenedFiles(handle: (paths: string[]) => void): () => void {
 
 export const openExternal = (url: string) => (isTauri() ? openUrl(url) : Promise.resolve(void window.open(url, "_blank", "noopener")));
 
-export const ghostscriptPath = () => (isTauri() ? invoke<string | null>("ghostscript_path") : Promise.resolve(null));
-export const convertPdfa = async (bytes: Uint8Array) => new Uint8Array(await invoke<number[]>("convert_pdfa", { bytes: Array.from(bytes) }));
+export const convertPdfa = async (bytes: Uint8Array) => {
+  await requireGhostscript();
+  return new Uint8Array(await invoke<number[]>("convert_pdfa", { bytes: Array.from(bytes) }));
+};
 export const compressWithGhostscript = async (bytes: Uint8Array, strong: boolean) => new Uint8Array(await invoke<number[]>("compress_pdf", { bytes: Array.from(bytes), strong }));
 
 // Prints a finished PDF: its pages are rendered into a sheet that is the only thing visible while printing.

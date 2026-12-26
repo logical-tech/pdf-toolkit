@@ -23,8 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 
-# Generated: OCR assets (scripts/copy-ocr-assets.mjs) and the Ghostscript sidecars (scripts/*ghostscript*)
+# Generated: OCR assets (scripts/copy-ocr-assets.mjs)
 public/ocr/
-src-tauri/binaries/
 .impeccable/review/
 .claude/

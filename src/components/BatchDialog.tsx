@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { Check, CircleAlert, FilePlus2, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/Chrome";
 import { SUFFIX, runBatch, type BatchOp } from "@/lib/batch";
-import { ghostscriptPath } from "@/lib/desktop";
+import { ghostscriptReady, requireGhostscript } from "@/lib/ghostscript";
 import { pickFiles, saveFiles, type OutFile } from "@/lib/io";
 import type { Compression } from "@/lib/tools";
 import { t } from "@/lib/i18n";
@@ -16,11 +18,11 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [rows, setRows] = useState<Row[]>([]);
   const [kind, setKind] = useState<BatchOp["kind"]>("compress");
   const [level, setLevel] = useState<Compression>("medium");
-  const [ghostscript, setGhostscript] = useState(false);
+  const [full, setFull] = useState(false);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
-    if (open) ghostscriptPath().then((p) => setGhostscript(!!p));
+    if (open) ghostscriptReady().then(setFull);
     else if (!running) setRows([]);
   }, [open]);
 
@@ -31,17 +33,20 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const patch = (i: number, p: Partial<Row>) => setRows((r) => r.map((x, k) => (k === i ? { ...x, ...p } : x)));
 
   const start = async () => {
-    const op: BatchOp = kind === "compress" ? { kind, level } : { kind };
+    const op: BatchOp = kind === "compress" ? { kind, level, full } : { kind };
+    setRunning(true); // before the check: a second click or Esc must find the window busy
+    if (kind === "pdfa" || (kind === "compress" && full)) {
+      if (!(await requireGhostscript().then(() => true, () => false))) return setRunning(false);
+    }
     const out: OutFile[] = [];
-    setRunning(true);
     for (const [i, row] of rows.entries()) {
       patch(i, { state: "running", error: undefined });
       try {
-        const bytes = await runBatch(row.file.name, new Uint8Array(await row.file.arrayBuffer()), op, ghostscript);
+        const bytes = await runBatch(row.file.name, new Uint8Array(await row.file.arrayBuffer()), op);
         out.push({ name: `${row.file.name.replace(/\.(pdf|p7m)$/gi, "")}-${SUFFIX[kind]}.pdf`, bytes });
         patch(i, { state: "done" });
       } catch (e) {
-        patch(i, { state: "error", error: (e as Error).message });
+        patch(i, { state: "error", error: String((e as Error).message ?? e) });
       }
     }
     setRunning(false);
@@ -65,7 +70,7 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             options={[
               { value: "compress", label: t("Comprimi") },
               { value: "ocr", label: t("Rendi ricercabile") },
-              ...(ghostscript ? [{ value: "pdfa" as const, label: "PDF/A" }] : []),
+              { value: "pdfa", label: "PDF/A" },
             ]}
           />
           {kind === "compress" && (
@@ -77,6 +82,12 @@ export function BatchDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 { value: "strong", label: t("Forte") },
               ]}
             />
+          )}
+          {kind === "compress" && (
+            <Label>
+              <Checkbox checked={full} onCheckedChange={setFull} />
+              {t("Anche caratteri e immagini non JPEG, con Ghostscript")}
+            </Label>
           )}
         </div>
 
