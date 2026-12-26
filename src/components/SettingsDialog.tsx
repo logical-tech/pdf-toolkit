@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { McpSettings } from "@/components/McpSettings";
 import { GhostscriptRow } from "@/components/GhostscriptDialog";
 import { LogicalMark } from "@/components/LogicalMark";
@@ -109,7 +110,14 @@ export function SettingsDialog({ open, onOpenChange, company, update, mayLeave }
             />
           </OptionRow>
           <OptionRow label={t("Lingua")}>
-            <NativeSelect value={lang} onChange={(e) => setLanguage(e.target.value as Lang)}>
+            <NativeSelect
+              value={lang}
+              onChange={async (e) => {
+                const next = e.target.value as Lang;
+                if (isTauri()) await invoke("set_language", { lang: next }).catch(() => {});
+                setLanguage(next);
+              }}
+            >
               {LANGUAGES.map((l) => (
                 <NativeSelectOption key={l.code} value={l.code}>
                   {l.label}

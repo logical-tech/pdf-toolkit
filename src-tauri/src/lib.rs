@@ -246,6 +246,19 @@ async fn save_file(app: AppHandle, request: Request<'_>) -> Result<(), String> {
         .map_err(|e| format!("Impossibile scrivere il file: {e}"))
 }
 
+/// Tells macOS the language chosen in the app: from the next launch its dialogs use it, and Esc closes them.
+#[tauri::command]
+fn set_language(app: AppHandle, lang: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/defaults")
+        .args(["write", &app.config().identifier, "AppleLanguages", "-array", &lang])
+        .status()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, lang);
+    Ok(())
+}
+
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
 #[tauri::command]
 fn print_page(webview: tauri::Webview) -> Result<(), String> {
@@ -272,6 +285,7 @@ pub fn run() {
             convert_pdfa,
             compress_pdf,
             print_page,
+            set_language,
             save_file,
             mcp::mcp_set_tools,
             mcp::mcp_respond,
