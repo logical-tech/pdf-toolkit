@@ -43,6 +43,7 @@ export function GhostscriptDialog() {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<GhostscriptStatus | null>(null);
   const [step, setStep] = useState<Step>({ kind: "info" });
+  const primary = useRef<HTMLButtonElement>(null);
   const answer = useRef<(installed: boolean) => void>(() => {});
 
   useEffect(
@@ -82,7 +83,7 @@ export function GhostscriptDialog() {
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !working && close(false)}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[480px]" showCloseButton={false}>
+      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[480px]" showCloseButton={false} initialFocus={primary}>
         <DialogHeader>
           <DialogTitle>{t("Serve Ghostscript")}</DialogTitle>
           <DialogDescription>{t("Crea i PDF/A e comprime caratteri e immagini non JPEG. È un programma separato: non fa parte di PDF Toolkit e ha una licenza diversa.")}</DialogDescription>
@@ -140,7 +141,7 @@ export function GhostscriptDialog() {
               {t("Apri il sito di Homebrew")}
             </Button>
           )}
-          <Button className="h-9 rounded-full px-4" disabled={working} onClick={install}>
+          <Button ref={primary} className="h-9 rounded-full px-4" disabled={working} onClick={install}>
             {working && <Loader2 className="animate-spin" />}
             {step.kind === "error" ? t("Riprova") : manual ? t("L'ho installato") : status.source === "artifex" ? t("Scarica e installa") : t("Installa")}
           </Button>

@@ -123,7 +123,7 @@ export function TaskPanel(p: Props) {
               ]}
             />
             <p className="text-muted-foreground">{level === "medium" ? t("Buona qualità, adatta alla stampa.") : t("File più leggero, immagini meno nitide.")}</p>
-            <Label>
+            <Label className="leading-snug">
               <Checkbox checked={full ?? p.ghostscript} onCheckedChange={(on) => (setFull(on), setCompressed(null))} />
               {t("Anche caratteri e immagini non JPEG, con Ghostscript")}
             </Label>

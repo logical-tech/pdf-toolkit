@@ -656,7 +656,6 @@ export default {
   "Serve il permesso di amministratore e la richiesta è stata rifiutata. Non è cambiato nulla.": "Se necesita permiso de administrador y la solicitud se ha rechazado. No ha cambiado nada.",
   "Download non riuscito. Controlla la connessione e riprova. Dettaglio: {error}": "Descarga fallida. Comprueba la conexión y vuelve a intentarlo. Detalle: {error}",
   "Il file scaricato è diverso da quello pubblicato da Artifex. È stato eliminato senza eseguirlo.": "El archivo descargado es distinto del publicado por Artifex. Se ha eliminado sin ejecutarlo.",
-  "Ghostscript ha dato un errore: {error}": "Ghostscript ha dado un error: {error}",
   "Ghostscript non risulta installato su questo computer.": "Ghostscript no parece estar instalado en este ordenador.",
   "Ghostscript non è installato, il file non è stato salvato.": "Ghostscript no está instalado, el archivo no se ha guardado.",
 } as Record<string, string>;

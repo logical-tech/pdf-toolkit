@@ -459,7 +459,7 @@ mod tests {
         println!("{} {:?}", gs.display(), version(&gs));
         let pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R>>endobj\n4 0 obj<</Length 28>>stream\n1 0 0 rg 20 20 90 90 re f   \nendstream endobj\ntrailer<</Root 1 0 R>>\n";
         let out = crate::run_pdfa(pdf.to_vec()).unwrap();
-        assert!(out.windows(10).any(|w| w == b"/GTS_PDFA1"), "no output intent");
+        assert!(out.windows(11).any(|w| w == b"pdfaid:part"), "not marked as PDF/A");
         assert_eq!(remove(), Ok(()));
         assert_eq!(find(), None);
     }

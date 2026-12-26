@@ -39,7 +39,7 @@ export function installErrorText(e: unknown): string | null {
   if (code === "denied") return t("Serve il permesso di amministratore e la richiesta è stata rifiutata. Non è cambiato nulla.");
   if (code === "network") return t("Download non riuscito. Controlla la connessione e riprova. Dettaglio: {error}", { error: detail ?? "" });
   if (code === "hash") return t("Il file scaricato è diverso da quello pubblicato da Artifex. È stato eliminato senza eseguirlo.");
-  return detail || !code ? t("Ghostscript ha dato un errore: {error}", { error: detail || String(e) }) : t("Ghostscript non risulta installato su questo computer.");
+  return detail || !code ? t("Operazione non riuscita: {error}", { error: detail || String(e) }) : t("Ghostscript non risulta installato su questo computer.");
 }
 
 // The window that explains and installs Ghostscript; GhostscriptDialog sets it while it is on screen.
