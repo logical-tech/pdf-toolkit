@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- pack.ps1 fills the {values}: the identity from identity.json, the version from tauri.conf.json. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity Name="{name}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>{displayName}</DisplayName>
+    <PublisherDisplayName>{publisherDisplayName}</PublisherDisplayName>
+    <Logo>icons\StoreLogo.png</Logo>
+  </Properties>
+  <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="it-IT" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+  <Applications>
+    <Application Id="App" Executable="pdf-toolkit.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{displayName}" Description="ms-resource:Description" BackgroundColor="transparent" Square150x150Logo="icons\Square150x150Logo.png" Square44x44Logo="icons\Square44x44Logo.png">
+        <uap:DefaultTile Square71x71Logo="icons\Square71x71Logo.png" Wide310x150Logo="icons\Wide310x150Logo.png" Square310x310Logo="icons\Square310x310Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="pdf">
+            <uap:DisplayName>ms-resource:PdfFile</uap:DisplayName>
+            <uap:SupportedFileTypes><uap:FileType ContentType="application/pdf">.pdf</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="p7m">
+            <uap:DisplayName>ms-resource:P7mFile</uap:DisplayName>
+            <uap:SupportedFileTypes><uap:FileType ContentType="application/pkcs7-mime">.p7m</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="lptk">
+            <uap:DisplayName>ms-resource:LptkFile</uap:DisplayName>
+            <uap:SupportedFileTypes><uap:FileType ContentType="application/x-pdf-toolkit-document">.lptk</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

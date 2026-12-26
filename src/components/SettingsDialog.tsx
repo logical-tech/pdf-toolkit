@@ -10,7 +10,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OptionGroup, OptionRow, Segmented } from "@/components/Chrome";
 import { applyTheme, loadTheme, type Theme } from "@/lib/theme";
-import { appVersion, checkForUpdate, installUpdate, type Update } from "@/lib/update";
+import { appVersion, checkForUpdate, installUpdate, isPackaged, type Update } from "@/lib/update";
 import { openExternal } from "@/lib/desktop";
 import { LANGUAGES, lang, setLanguage, t, type Lang } from "@/lib/i18n";
 
@@ -29,9 +29,11 @@ export function SettingsDialog({ open, onOpenChange, company, update, mayLeave }
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [version, setVersion] = useState("");
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
+  const [packaged, setPackaged] = useState(false);
 
   useEffect(() => {
     appVersion().then(setVersion);
+    isPackaged().then(setPackaged);
   }, []);
 
   useEffect(() => {
@@ -139,24 +141,26 @@ export function SettingsDialog({ open, onOpenChange, company, update, mayLeave }
             </Button>
           </OptionRow>
           <GhostscriptRow />
-          <div className="flex min-h-12 items-center justify-between gap-4 px-3.5 py-2.5">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-[13px] font-medium">{t("Aggiornamenti")}</span>
-              <span className="text-xs text-muted-foreground tabular-nums" title={state.kind === "error" ? state.message : undefined}>
-                <TextMorph>{status}</TextMorph>
-              </span>
+          {!packaged && (
+            <div className="flex min-h-12 items-center justify-between gap-4 px-3.5 py-2.5">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-[13px] font-medium">{t("Aggiornamenti")}</span>
+                <span className="text-xs text-muted-foreground tabular-nums" title={state.kind === "error" ? state.message : undefined}>
+                  <TextMorph>{status}</TextMorph>
+                </span>
+              </div>
+              {state.kind === "available" ? (
+                <Button className="h-8 rounded-full px-3" onClick={() => install(state.update)}>
+                  {t("Installa e riavvia")}
+                </Button>
+              ) : (
+                <Button variant="secondary" className="h-8 rounded-full px-3" disabled={state.kind === "checking" || state.kind === "installing" || version === "dev"} onClick={check}>
+                  {(state.kind === "checking" || state.kind === "installing") && <Loader2 className="animate-spin" />}
+                  {t("Controlla")}
+                </Button>
+              )}
             </div>
-            {state.kind === "available" ? (
-              <Button className="h-8 rounded-full px-3" onClick={() => install(state.update)}>
-                {t("Installa e riavvia")}
-              </Button>
-            ) : (
-              <Button variant="secondary" className="h-8 rounded-full px-3" disabled={state.kind === "checking" || state.kind === "installing" || version === "dev"} onClick={check}>
-                {(state.kind === "checking" || state.kind === "installing") && <Loader2 className="animate-spin" />}
-                {t("Controlla")}
-              </Button>
-            )}
-          </div>
+          )}
           {state.kind === "available" && state.update.body && (
             <div className="grid gap-1 px-3.5 py-2.5">
               <span className="text-[13px] font-medium">{t("Novità della {version}", { version: state.update.version })}</span>

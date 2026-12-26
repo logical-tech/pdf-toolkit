@@ -60,6 +60,13 @@ pnpm test
 
 Gli aggiornamenti sono firmati: la chiave privata sta fuori dal repo (`~/.tauri/pdf-toolkit.key`) e nei secret `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. La pubblica è in `src-tauri/tauri.conf.json`.
 
+### Microsoft Store
+
+Il workflow `Microsoft Store package` crea il pacchetto MSIX e lo prova su Windows. Non pubblica nulla: scarica l'artefatto `msix-store` e caricalo in Partner Center.
+
+- In `packaging/msix/identity.json` vanno i valori di Partner Center → **Product identity**. Quelli attuali sono di prova e lo Store li rifiuta.
+- Lo stesso programma riconosce di essere nel pacchetto: non cerca aggiornamenti, perché li fa lo Store, e per Ghostscript apre la pagina di Artifex invece di installarlo.
+
 ## Licenza
 
 PDF Toolkit è *source-available* con licenza [PolyForm Shield 1.0.0](LICENSE): puoi usarlo anche per lavoro, modificarlo e condividerlo, ma **non per offrire un prodotto concorrente**. Chi ne riceve una copia deve ricevere anche la licenza e la riga `Required Notice`. Fa fede il testo della licenza.

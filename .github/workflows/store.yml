@@ -1,0 +1,97 @@
+# Builds the Microsoft Store package and tries it on Windows. It publishes nothing: the msix-store artifact is what
+# goes to Partner Center, by hand.
+name: Microsoft Store package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["packaging/msix/**", ".github/workflows/store.yml", "src-tauri/**", "src/lib/update.ts", "src/lib/ghostscript.ts", "src/components/SettingsDialog.tsx", "src/components/GhostscriptDialog.tsx"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - name: Build the app without installers
+        shell: bash
+        run: |
+          pnpm tauri build --no-bundle
+          mkdir -p stage/licenses
+          cp src-tauri/target/release/pdf-toolkit.exe stage/
+          cp -r licenses/. THIRD_PARTY_NOTICES.md stage/licenses/
+          cp LICENSE stage/licenses/LICENSE.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stage
+          path: stage/
+          retention-days: 1
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows Server 2025, and Windows 11 on Arm, which runs the x64 package in emulation.
+        os: [windows-latest, windows-11-arm]
+        test: [app, site site-first, site store-first, wack]
+        exclude: # no Certification Kit on that image
+          - { os: windows-11-arm, test: wack }
+    name: ${{ matrix.test }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: stage
+          path: stage
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Package
+        shell: powershell
+        run: packaging/msix/pack.ps1
+      - name: Reader for the saved form
+        if: matrix.test == 'app'
+        run: npm install --prefix out/tools --no-save @cantoo/pdf-lib@2.11.1
+      - name: Test
+        shell: powershell
+        run: |
+          $test, $options = '${{ matrix.test }}' -split ' '
+          & "packaging/msix/$test.ps1" @options
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evidence ${{ matrix.test }} ${{ matrix.os }}
+          path: out/evidence/
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: matrix.test == 'wack'
+        with:
+          name: msix-store
+          path: out/store/
+          retention-days: 30

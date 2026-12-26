@@ -259,6 +259,24 @@ fn set_language(app: AppHandle, lang: String) -> Result<(), String> {
     Ok(())
 }
 
+/// True in the Microsoft Store package. The Store updates it and its rules decide what it may install.
+pub(crate) fn packaged() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::APPMODEL_ERROR_NO_PACKAGE, Storage::Packaging::Appx::GetCurrentPackageFullName};
+        let mut length = 0;
+        // SAFETY: no buffer and length 0 is the documented way to only ask whether there is a package.
+        unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+#[tauri::command]
+fn is_packaged() -> bool {
+    packaged()
+}
+
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
 #[tauri::command]
 fn print_page(webview: tauri::Webview) -> Result<(), String> {
@@ -285,6 +303,7 @@ pub fn run() {
             convert_pdfa,
             compress_pdf,
             print_page,
+            is_packaged,
             set_language,
             save_file,
             mcp::mcp_set_tools,
@@ -295,7 +314,9 @@ pub fn run() {
         .setup(|app| {
             ghostscript::init(app.path().app_local_data_dir()?);
             #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            if !packaged() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             // macOS delivers files through RunEvent::Opened instead of argv.
             #[cfg(not(target_os = "macos"))]
             open_paths(app.handle(), std::env::args_os().skip(1).map(PathBuf::from));
