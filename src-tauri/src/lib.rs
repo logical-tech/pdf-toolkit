@@ -8,6 +8,7 @@ use tauri_plugin_fs::FsExt;
 
 mod ghostscript;
 mod mcp;
+mod save;
 
 /// Paths opened via Finder / argv that the frontend has not drained yet.
 #[derive(Default)]
@@ -226,6 +227,23 @@ async fn convert_pdfa(request: Request<'_>) -> Result<Response, String> {
         .map(Response::new)
 }
 
+/// Writes a file the user opened or chose in a save dialog. The path is URI encoded because headers are ASCII.
+#[tauri::command]
+async fn save_file(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let header = request.headers().get("path").ok_or("Percorso mancante")?;
+    let path = PathBuf::from(&*percent_encoding::percent_decode(header.as_bytes()).decode_utf8().map_err(|e| e.to_string())?);
+    // The scope knows the real path of an allowed file, and does not follow a relative link itself.
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    if !app.fs_scope().is_allowed(&path) {
+        return Err(format!("File non autorizzato: {}", path.display()));
+    }
+    let bytes = pdf_bytes(request.body())?;
+    tauri::async_runtime::spawn_blocking(move || save::save(&path, &bytes))
+        .await
+        .map_err(|e| format!("Salvataggio interrotto: {e}"))?
+        .map_err(|e| format!("Impossibile scrivere il file: {e}"))
+}
+
 // Prints the webview through the native print panel; the page shows only the print sheet while printing.
 #[tauri::command]
 fn print_page(webview: tauri::Webview) -> Result<(), String> {
@@ -252,6 +270,7 @@ pub fn run() {
             convert_pdfa,
             compress_pdf,
             print_page,
+            save_file,
             mcp::mcp_set_tools,
             mcp::mcp_respond,
             mcp::mcp_status,

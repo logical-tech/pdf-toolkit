@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
-import { writeFile } from "@tauri-apps/plugin-fs";
 import { t } from "@/lib/i18n";
+import { writeFile } from "@/lib/io";
 import { serialize, type LptkFile } from "./lptk";
 
 export { newFile, parse, serialize, type LptkFile } from "./lptk";

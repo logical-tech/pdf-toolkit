@@ -2584,7 +2584,9 @@ dependencies = [
 name = "pdf-toolkit"
 version = "0.4.2"
 dependencies = [
+ "libc",
  "lzma-rust2",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "serde",
@@ -2600,6 +2602,7 @@ dependencies = [
  "tiny_http",
  "uuid",
  "windows-sys 0.61.2",
+ "xattr",
 ]
 
 [[package]]

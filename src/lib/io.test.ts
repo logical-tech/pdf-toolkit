@@ -15,7 +15,7 @@ function desktop({ folder = "/out" as string | null, existing = [] as string[], 
           if (command === "plugin:path|join") return args.paths.join("/");
           if (command === "plugin:fs|exists") return existing.includes(args.path);
           if (command.startsWith("plugin:dialog|")) return asked.push(args.message), command.endsWith("message") ? (overwrite ? "Yes" : "No") : overwrite;
-          if (command === "plugin:fs|write_file") return void (written[decodeURIComponent(options.headers.path)] = new TextDecoder().decode(args));
+          if (command === "save_file") return void (written[decodeURIComponent(options.headers.path)] = new TextDecoder().decode(args));
           throw new Error(command);
         },
       },
