@@ -517,3 +517,19 @@ test("pages without content can be laid out", async () => {
     assert.equal((await pageTexts(out)).join(""), "Uno", layout);
   }
 });
+
+test("the black box covers the same area whatever the page's unit is", async () => {
+  for (const unit of [0.5, 1, 2]) {
+    const src = await source("a", async (doc) => {
+      const page = doc.addPage([400 / unit, 400 / unit]);
+      page.node.set(N("UserUnit"), doc.context.obj(unit));
+      page.drawText("Uno", { x: 10, y: 10 });
+    });
+    const [page] = refs(src);
+    const [shown] = await looks(await exportPdf([src], work([page], { items: [redact(page.id, 100, 100, 200, 60)] })));
+    const at = (x: number, y: number) => shown.px[(y * shown.width + x) * 4];
+    assert.deepEqual([shown.width, shown.height], [400, 400]);
+    for (const [x, y] of [[104, 104], [296, 104], [104, 156], [296, 156]]) assert.ok(at(x, y) < 40, `unit ${unit}: black at ${x},${y}`);
+    for (const [x, y] of [[96, 130], [304, 130], [200, 96], [200, 164]]) assert.ok(at(x, y) > 200, `unit ${unit}: clear at ${x},${y}`);
+  }
+});

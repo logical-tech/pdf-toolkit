@@ -576,13 +576,13 @@ async function relayout(doc: PDFDocument, pages: PDFPage[], layout: Exclude<Layo
 
 const load = (s: Source) => PDFDocument.load(s.bytes, { password: s.password ?? "" });
 
-function drawOcr(page: PDFPage, words: Work["ocr"][string], font: PDFFont, toPdf: (x: number, y: number) => [number, number], rotate: ReturnType<typeof degrees>) {
+function drawOcr(page: PDFPage, words: Work["ocr"][string], font: PDFFont, toPdf: (x: number, y: number) => [number, number], rotate: ReturnType<typeof degrees>, userUnit: number) {
   for (const w of words) {
     // Helvetica's WinAnsi set: replace anything it cannot encode instead of failing the whole save.
     const text = [...w.text].map((ch) => { try { font.encodeText(ch); return ch; } catch { return "?"; } }).join("");
     if (!text.trim()) continue;
     const unit = font.widthOfTextAtSize(text, 1);
-    const size = Math.max(1, Math.min(w.h, unit ? w.w / unit : w.h));
+    const size = Math.max(1, Math.min(w.h, unit ? w.w / unit : w.h)) / userUnit;
     const [x, y] = toPdf(w.x, w.y + w.h * 0.8);
     page.drawText(text, { x, y, size, font, opacity: 0, rotate });
   }
@@ -660,6 +660,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
     // pdf-lib rotates counter-clockwise; /Rotate turns the page clockwise, so this keeps content upright on screen.
     const rotate = degrees((it.rotate ?? 0) + vp.rotation);
     const { page } = target;
+    const unit = 1 / target.proxy.userUnit; // a page may count in units other than points: positions are converted, sizes are not
     // Shapes are drawn from their bottom-left corner, text from each line's baseline start, paths from their top-left.
     const at = (ox: number, oy: number) => toPdf(...rotatedPoint(it, ox, oy));
 
@@ -668,20 +669,20 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
       const lineBox = it.size * LINE_HEIGHT;
       it.text.split("\n").forEach((line, i) => {
         const [x, y] = at(0, (lineBox - ascent - descent) / 2 + ascent + i * lineBox);
-        page.drawText(line, { x, y, size: it.size, font, color: hexToRgb(it.color), opacity: it.opacity ?? 1, rotate });
+        page.drawText(line, { x, y, size: it.size * unit, font, color: hexToRgb(it.color), opacity: it.opacity ?? 1, rotate });
       });
     } else if (it.kind === "image") {
       if (!images.has(it.src)) images.set(it.src, await doc.embedPng(it.src));
       const [x, y] = at(0, it.h);
-      page.drawImage(images.get(it.src)!, { x, y, width: it.w, height: it.h, rotate });
+      page.drawImage(images.get(it.src)!, { x, y, width: it.w * unit, height: it.h * unit, rotate });
     } else if (it.kind === "rect") {
       const s = RECT_STYLES[it.style];
       const [x, y] = at(0, it.h);
-      page.drawRectangle({ x, y, width: it.w, height: it.h, color: hexToRgb(s.color), opacity: s.opacity, blendMode: s.multiply ? BlendMode.Multiply : undefined, rotate });
+      page.drawRectangle({ x, y, width: it.w * unit, height: it.h * unit, color: hexToRgb(s.color), opacity: s.opacity, blendMode: s.multiply ? BlendMode.Multiply : undefined, rotate });
     } else if (it.kind === "shape") {
       const scale = it.shape === "ink" ? it.w / (it.vw ?? it.w) : 1;
       const [x, y] = at(0, 0);
-      page.drawSvgPath(shapePath(it), { x, y, scale, rotate, borderColor: hexToRgb(it.color), borderWidth: it.width, borderLineCap: 1 });
+      page.drawSvgPath(shapePath(it), { x, y, scale: scale * unit, rotate, borderColor: hexToRgb(it.color), borderWidth: it.width, borderLineCap: 1 });
     } else if (it.kind === "note") {
       const [ax, ay] = toPdf(it.x, it.y);
       const [bx, by] = toPdf(it.x + NOTE_SIZE, it.y + NOTE_SIZE);
@@ -714,7 +715,7 @@ export async function exportPdf(sources: Source[], work: Pick<Work, "pages" | "i
     const target = placed.get(ref.id);
     if (!words?.length || !target) continue;
     const vp = viewportOf(target.proxy, ref, 1);
-    drawOcr(target.page, words, font, (x, y) => vp.convertToPdfPoint(x, y) as [number, number], degrees(vp.rotation));
+    drawOcr(target.page, words, font, (x, y) => vp.convertToPdfPoint(x, y) as [number, number], degrees(vp.rotation), target.proxy.userUnit);
   }
 
   // A black box alone leaves the text underneath copyable: redacted pages are replaced by an image of themselves.
