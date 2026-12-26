@@ -520,7 +520,8 @@ function OverlayItem({ item, scale, selected, editing, onSelect, onEdit, onChang
         onDoubleClick={() => onEdit(item.id)}
         onBlur={(e) => {
           const text = e.currentTarget.innerText.replace(/\n$/, "");
-          text.trim() ? onChange({ text }) : onRemove();
+          if (!text.trim()) onRemove();
+          else if (text !== item.text) onChange({ text });
           onEdit(null); // after the text lands, so the empty-box cleanup sees it
         }}
         onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}

@@ -480,7 +480,11 @@ export default function App() {
   );
   // Leaving edit mode drops a text box that was left empty, however the edit ended.
   const endEdit = (id: string | null) => {
-    if (id === null && editingId) setWork((w) => ({ ...w, items: w.items.filter((i) => !(i.id === editingId && i.kind === "text" && !i.text.trim())) }), null);
+    if (id === null && editingId)
+      setWork((w) => {
+        const items = w.items.filter((i) => !(i.id === editingId && i.kind === "text" && !i.text.trim()));
+        return items.length < w.items.length ? { ...w, items } : w;
+      }, null);
     setEditingId(id);
   };
   const add = (item: Item) => {
@@ -673,7 +677,11 @@ export default function App() {
         setSaveOpen(true);
         return "Il documento non ha ancora un file: ho aperto la finestra Salva come, l'utente sceglie dove salvarlo.";
       }
-      await overwrite(doc.path, doc, work);
+      // The user may be typing: their text goes into the file, and they keep the box they were in.
+      const [typing, focused] = [editingId, document.activeElement as HTMLElement | null];
+      await commitTyping();
+      typing ? setEditingId(typing) : focused?.focus({ preventScroll: true });
+      await overwrite(doc.path, doc, workRef.current);
       return `Salvato in ${doc.path}.`;
     },
     saveAs: async () => {
