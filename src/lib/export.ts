@@ -476,12 +476,13 @@ function nameLists(doc: PDFDocument): Set<PDFDict> {
 // A JPEG without EXIF, XMP, IPTC, comments, thumbnails and whatever follows the picture. The picture data is copied as it is, with
 // the segments that decide its colours: JFIF, the ICC profile and Adobe's.
 function bareJpeg(bytes: Uint8Array): Uint8Array {
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
+  const first = bytes.findIndex((b, i) => b === 0xff && bytes[i + 1] === 0xd8); // readers skip stray bytes before the picture
+  if (first < 0) return bytes;
   const kept: Uint8Array[] = [];
   const starts = (at: number, tag: string) => [...tag].every((c, i) => bytes[at + i] === c.charCodeAt(0));
-  let from = 0;
+  let from = first;
   let end = bytes.length;
-  for (let i = 2; i + 3 < bytes.length || bytes[i + 1] === 0xd9; ) {
+  for (let i = first + 2; i + 3 < bytes.length || bytes[i + 1] === 0xd9; ) {
     const marker = bytes[i + 1];
     // Picture data, padding, and the markers that stand alone.
     if (bytes[i] !== 0xff || marker <= 0x01 || marker === 0xff || (marker >= 0xd0 && marker <= 0xd8)) {

@@ -552,6 +552,7 @@ test("cleaning the file empties photos, signatures and attached files, and leave
     const picture = (bytes: Uint8Array, more: object = {}) => doc.context.register(PDFRawStream.of(doc.context.obj({ Type: "XObject", Subtype: "Image", Width: 64, Height: 48, BitsPerComponent: 8, ColorSpace: "DeviceRGB", Filter: "DCTDecode", ...more } as never) as never, bytes));
     const packed = picture(deflateSync(photo), { Filter: ["FlateDecode", "DCTDecode"] });
     const grey = data(doc, "\0".repeat(16), { Type: "XObject", Subtype: "Image", Width: 4, Height: 4, BitsPerComponent: 8, ColorSpace: "DeviceGray" });
+    page.node.set(N("Thumb"), picture(Buffer.concat([Buffer.from("\n"), photo]))); // with a stray byte first
     const state = { Type: "ExtGState", ca: 0.5 };
     // Names in these lists are arbitrary, and may be the ones of hidden data.
     const resources = { XObject: { AA: picture(photo), EF: packed, SV: grey }, ExtGState: { JS: state }, ColorSpace: { AF: ["Indexed", "DeviceRGB", 0, PDFHexString.of("ff0000")] } };
@@ -585,6 +586,6 @@ test("cleaning the file empties photos, signatures and attached files, and leave
   // Same picture data to the byte: only the segments around it are gone.
   const doc = await PDFDocument.load(out);
   const photos = doc.context.enumerateIndirectObjects().flatMap(([, o]) => (o instanceof PDFRawStream && String(o.dict.get(N("Filter"))).includes("DCT") ? [Buffer.from(o.contents)] : []));
-  assert.equal(photos.length, 2);
+  assert.equal(photos.length, 3);
   for (const p of photos) assert.deepEqual(p, Buffer.concat([plain.subarray(0, 2), profile, adobe, plain.subarray(2)]));
 });
