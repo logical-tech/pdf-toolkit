@@ -104,10 +104,11 @@ function usedNames(doc: PDFDocument, content: PDFObject | undefined, resources: 
     read(content);
     for (let size = -1; size !== seen.size; ) {
       size = seen.size;
-      for (const kind of ["XObject", "Font"]) {
+      for (const kind of ["XObject", "Font", "ExtGState"]) {
         const dict = resources.lookup(N(kind));
         for (const name of dict instanceof PDFDict ? dict.keys() : []) {
-          const o = names.has(name) ? (dict as PDFDict).lookup(name) : undefined;
+          let o = names.has(name) ? (dict as PDFDict).lookup(name) : undefined;
+          if (kind === "ExtGState" && o instanceof PDFDict) o = o.lookup(N("SMask")) instanceof PDFDict ? (o.lookup(N("SMask")) as PDFDict).lookup(N("G")) : undefined;
           if (o instanceof PDFStream && o.dict.get(N("Subtype")) === N("Form") && !o.dict.has(N("Resources"))) read(o);
           const glyphs = o instanceof PDFDict && !o.has(N("Resources")) ? o.lookup(N("CharProcs")) : undefined;
           if (glyphs instanceof PDFDict) glyphs.values().forEach(read);
@@ -147,7 +148,8 @@ function reach(doc: PDFDocument, roots: (PDFObject | undefined)[], unused?: PDFO
     for (const [key, o] of dict.entries()) {
       const name = key.decodeText();
       if (name === "SD" || (up && name === "Kids") || (name === "Parent" && dict instanceof PDFPageLeaf)) continue;
-      const res = unused && name === "Resources" ? dict.lookup(key) : undefined;
+      // Only pages and streams have a content to tell which resources are in use; a Type 3 font needs all of its own.
+      const res = unused && name === "Resources" && (value instanceof PDFStream || dict instanceof PDFPageLeaf) ? dict.lookup(key) : undefined;
       const names = res instanceof PDFDict ? usedNames(doc, value instanceof PDFStream ? value : dict.get(N("Contents")), res) : null;
       if (!unused || !(res instanceof PDFDict) || !names) {
         stack.push({ o, up: name === "Parent" });

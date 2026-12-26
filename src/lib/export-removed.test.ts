@@ -326,3 +326,47 @@ test("cleaning the file also removes scripts, attached files and names inside pa
   assert.equal((await PDFDocument.load(out)).getForm().getTextField("campo").getText(), "valore");
   assert.equal(secrets(await everything(await exportPdf([src], work(refs(src))))).length, 12, "nothing is removed unless asked");
 });
+
+/** Every page as shown, annotations included, so that a picture or a glyph that went missing cannot be overlooked. */
+async function looks(bytes: Uint8Array) {
+  const pdf = await open(bytes);
+  const out: { width: number; height: number; px: Uint8ClampedArray }[] = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 1 });
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [Math.ceil(viewport.width), Math.ceil(viewport.height)];
+    await page.render({ canvas, viewport, intent: "print" }).promise;
+    out.push({ width: canvas.width, height: canvas.height, px: canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data });
+  }
+  await pdf.loadingTask.destroy();
+  return out;
+}
+const inked = ({ px }: { px: Uint8ClampedArray }) => px.reduce((n, v, i) => n + (i % 4 === 0 && (v < 128 || px[i + 1] < 128) ? 1 : 0), 0);
+const same = (a: { px: Uint8ClampedArray }, b: { px: Uint8ClampedArray }) => Buffer.compare(Buffer.from(a.px), Buffer.from(b.px)) === 0;
+
+test("symbols made of pictures stay on every page that is kept", async () => {
+  const src = await source("a", async (doc) => {
+    const image = data(doc, "\0".repeat(16), { Type: "XObject", Subtype: "Image", Width: 4, Height: 4, BitsPerComponent: 8, ColorSpace: "DeviceGray" });
+    const glyphs = { flag: data(doc, "1000 0 d0 1000 0 0 1000 0 0 cm /Im0 Do") };
+    const font = add(doc, { Type: "Font", Subtype: "Type3", FontBBox: [0, 0, 1000, 1000], FontMatrix: [0.001, 0, 0, 0.001, 0, 0], FirstChar: 65, LastChar: 65, Widths: [1000], CharProcs: glyphs, Encoding: { Type: "Encoding", Differences: [65, "flag"] }, Resources: { XObject: { Im0: image } } });
+    // A transparency mask without resources of its own borrows the page's.
+    const mask = data(doc, "/Im1 Do", { Type: "XObject", Subtype: "Form", BBox: [0, 0, 1, 1], Group: { S: "Transparency", CS: "DeviceGray" } });
+    for (let i = 0; i < 6; i++) {
+      const page = doc.addPage([100, 100]);
+      page.node.set(N("Resources"), doc.context.obj({ Font: { F0: font }, XObject: { Im1: image }, ExtGState: { G0: { SMask: { S: "Luminosity", G: mask } } } } as never));
+      page.node.set(N("Contents"), data(doc, `BT /F0 ${20 + i * 5} Tf 10 10 Td (A) Tj ET /G0 gs`));
+    }
+  });
+  const all = refs(src);
+  const before = await looks(src.bytes);
+  const out = await exportPdf([src], work(all.slice(1)));
+  const after = await looks(out);
+  assert.equal(after.length, 5);
+  after.forEach((page, i) => {
+    assert.ok(inked(page) > 300, `page ${i + 2} shows its symbol`);
+    assert.ok(same(page, before[i + 1]), `page ${i + 2} is unchanged`);
+  });
+  const page = (await PDFDocument.load(out)).getPages()[0].node;
+  assert.ok(page.Resources()!.lookup(N("XObject"))!.toString().includes("/Im1"), "the mask keeps its picture");
+});
